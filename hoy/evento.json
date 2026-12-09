@@ -1,0 +1,5 @@
+{
+  "titulo": "Festival de ejemplo",
+  "doc": "festival-demo",
+  "listas": ["listas/los-rayos.txt", "listas/luna-roja.txt", "listas/marea-alta.txt"]
+}
