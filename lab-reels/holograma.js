@@ -4,9 +4,17 @@
    permiten pocos contextos y doce reels con su propio WebGL se caerían en el celular. */
 import * as THREE from "../reconocimiento-3d/vendor/three.js";
 import { RoundedBoxGeometry } from "../reconocimiento-3d/vendor/three.js";
-import { receta } from "./receta.js?v=3";
+import { receta } from "./receta.js";
+import { cargar } from "./tarima/real.js";
 
 const COLOR = 0xff7a2e;
+const temaClaro = () => document.documentElement.classList.contains("tema-claro");
+function colorDelTema() {
+  const css = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
+  const c = new THREE.Color(COLOR);
+  try { if (css) c.setStyle(css); } catch {}
+  return temaClaro() ? c.multiplyScalar(.5) : c;
+}
 
 const holoU = { uColor: { value: new THREE.Color(COLOR) }, uTiempo: { value: 0 }, uRevela: { value: 10 } };
 const vertHolo = `
@@ -349,27 +357,75 @@ function iniciar() {
   giro = new THREE.Group(); scene.add(giro);
   const base = new THREE.Mesh(new THREE.RingGeometry(1.12, 1.18, 96).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({ color: COLOR, transparent: true, opacity: .7, blending: THREE.AdditiveBlending, depthWrite: false }));
-  scene.add(base);
+  scene.add(base); matBase = base.material;
+  ponerTema();
+  // El celular puede quitarle la memoria de video a la página: al volver, lo de «Real» se arma otra vez.
+  canvas.addEventListener("webglcontextrestored", () => { const b = pedida; tarimas = {}; tarima = null; vela = meta = 0; ponerReal(b); });
 }
+// En los temas claros la luz que se suma no se ve sobre blanco: ahí se pinta normal y más oscuro.
+let matBase = null;
+function ponerTema() {
+  const c = colorDelTema(), modo = temaClaro() ? THREE.NormalBlending : THREE.AdditiveBlending;
+  holoU.uColor.value.copy(c);
+  for (const m of [matHolo, matLinea, matBase]) if (m) { m.blending = modo; m.needsUpdate = true; }
+  if (matBase) matBase.color.copy(c);
+}
+document.addEventListener("tema", () => { if (renderer) ponerTema(); });
 
 function tamano() {
   const c = renderer.domElement, p = c.parentElement; if (!p) return;
   const w = p.clientWidth, h = p.clientHeight;
-  if (c.width !== Math.round(w * renderer.getPixelRatio()) || c.height !== Math.round(h * renderer.getPixelRatio())) {
+  if (c.width !== Math.floor(w * renderer.getPixelRatio()) || c.height !== Math.floor(h * renderer.getPixelRatio())) {
     renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
   }
 }
 
+// Se mide solo cuando el hueco cambia: medirlo en cada cuadro obligaba al celular a acomodar la página 60 veces por segundo.
+const medidor = new ResizeObserver(tamano);
+
 const quieto = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let antes = 0;
 function cuadro() {
   if (!corriendo) return;
   requestAnimationFrame(cuadro);
-  tamano();
-  const t = reloj.getElapsedTime();
+  const t = reloj.getElapsedTime(), paso = Math.min(.1, t - antes); antes = t;
   holoU.uTiempo.value = t;
   holoU.uRevela.value = quieto ? 10 : -.1 + Math.min(1, (t - t0) / 1.6) * 2.6;
   if (!quieto) giro.rotation.y = .5 + t * .35;
-  renderer.render(scene, camera);
+  if (vela !== meta) vela = quieto ? meta : meta > vela ? Math.min(1, vela + paso / CAMBIO) : Math.max(0, vela - paso / CAMBIO);
+  aguantar(paso);
+  if (vela < 1) renderer.render(scene, camera);
+  if (vela > 0) dibujarReal(t);
+}
+
+/* «Real»: en vez de las líneas, la tarima de esa banda como en la foto (tarima/real.js). No trae fondo y da la misma
+   vuelta. Baja solo cuando se pide: mientras llega se ve el holograma, y si no llega (sin señal), se queda. */
+const CAMBIO = .9, DE_FRENTE = -.27;   // segundos que tarda en taparse uno con otro · por dónde empieza a girar
+let tarimas = {}, tarima = null, pedida = "", vela = 0, meta = 0, desde = 0;   // vela: 0 = holograma, 1 = real
+function dibujarReal(t) {
+  tarima.mirar(DE_FRENTE - (quieto ? 0 : (t - desde) * .35), camera.aspect);
+  if (vela === 1) return renderer.render(tarima.escena, tarima.camara);
+  // Sube desde el piso tapando el holograma, igual que como se dibuja el holograma.
+  const { clientWidth: w, clientHeight: h } = renderer.domElement;
+  renderer.setScissor(0, 0, w, h * vela * vela * (3 - 2 * vela)); renderer.setScissorTest(true);
+  renderer.render(tarima.escena, tarima.camara); renderer.setScissorTest(false);
+}
+// Si el celular no alcanza, «Real» se dibuja con menos puntos: el giro nunca se frena.
+let calidad = 1, lento = 0;
+function aguantar(paso) {
+  if (vela === 1) { lento = paso > .034 ? lento + 1 : Math.max(0, lento - .5); if (lento > 30 && calidad > .5) { calidad *= .8; lento = 0; } }
+  const puntos = Math.min(devicePixelRatio || 1, 2) * (vela > 0 ? calidad : 1);
+  if (renderer.getPixelRatio() !== puntos) { renderer.setPixelRatio(puntos); tamano(); }
+}
+export async function ponerReal(base = "") {
+  pedida = base;
+  if (!base) { meta = 0; return true; }
+  try {
+    const lista = await (tarimas[base] ??= cargar(renderer, base));
+    if (pedida !== base) return false;   // mientras bajaba se pasó a otra banda o al holograma
+    if (!vela || tarima !== lista) desde = reloj.getElapsedTime();
+    tarima = lista; meta = 1; return true;
+  } catch (e) { delete tarimas[base]; console.warn("Real no salió:", e?.message || e); return false; }
 }
 
 /* Pone el holograma de `tipo` dentro de `contenedor` y lo dibuja desde abajo. Con `items`
@@ -377,7 +433,7 @@ function cuadro() {
 export function mostrar(contenedor, tipo, items, categoria) {
   if (!CONSTRUIR[tipo]) return false;
   if (!renderer) iniciar();
-  if (renderer.domElement.parentElement !== contenedor) contenedor.append(renderer.domElement);
+  if (renderer.domElement.parentElement !== contenedor) { contenedor.append(renderer.domElement); medidor.disconnect(); medidor.observe(contenedor); vela = meta = 0; }
   const rec = receta(tipo, items, categoria) || undefined, clave = tipo + JSON.stringify(rec || null);
   if (actual !== clave) {
     giro.traverse(o => { if (o.geometry && o !== giro) o.geometry.dispose(); });
