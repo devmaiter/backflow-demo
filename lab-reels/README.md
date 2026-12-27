@@ -21,12 +21,6 @@ nuevos: uno por cada categoría que encontró, con sus bandas y días.
   grande con lo que el lector no entendió. Si tarda más de 12 s avisa que sigue leyendo.
 - Cada categoría tiene **＋ Subir** en el riel para volver arriba.
 
-### La primera vez
-
-Como al abrir TikTok: cada vez que se abre, el logo de BackFlow entra con glitch. La
-primera vez, además, una mano enseña cada gesto una sola vez (deslizar arriba, deslizar a la izquierda, doble toque). Para verlo de
-nuevo: `lab-reels/#intro`.
-
 ### Qué tiene
 
 - **↑ ↓** una categoría por pantalla, con imán (`scroll-snap`) para que nunca quede a medias.

@@ -1,27 +1,30 @@
-/* ── Notas de última hora ("el sábado dejar una nota… grabar un audio, tomar una foto").
-   Una historia por sección. Texto, audio y foto quedan en el celular (el audio y la foto en IndexedDB, con
-   clave nota-audio-… / nota-foto-…, así entran al respaldo); la lista en lab-reels:notas:<doc>. Quitar una
-   nota no la borra: queda marcada y se recupera desde Filtros. Lo que se va escribiendo se guarda solo. ── */
 const claveNotas = () => P + "notas:" + (V?.doc?.nombre || "");
 const seccionDeItems = items => `${items[0]?.artistaId || "sin-banda"}|${items[0]?.grupo || ""}`;
 const claveBorrador = sec => P + "nota-borrador:" + (V?.doc?.nombre || "") + "|" + sec;
+const borradores = new Map();
+const leerBorrador = clave => borradores.get(clave) ?? leer(clave, {});
+function guardarBorrador(clave, cambio){ const b = {...leerBorrador(clave), ...cambio}; borradores.set(clave, b); return escribir(clave, b); }
+const quitarBorrador = clave => { borradores.delete(clave); Almacen.quitar(clave); };
 const todasNotas = () => leer(claveNotas(), []);
-const notasDe = sec => todasNotas().filter(n => n.seccion === sec && !n.quitada).sort((a, b) => b.cuando.localeCompare(a.cuando));
+const notasDe = sec => todasNotas().filter(n => n.seccion === sec && !n.quitada).sort((a, b) => String(b.cuando || "").localeCompare(String(a.cuando || "")));
 function cuandoNota(iso){
   const f = new Date(iso);
   return `${f.toLocaleDateString("es", {weekday: "short", day: "numeric", month: "short"})} · ${f.toLocaleTimeString("es", {hour: "numeric", minute: "2-digit"})}`;
 }
+let sinMicro = false;
+const puedeGrabar = () => !sinMicro && !!navigator.mediaDevices?.getUserMedia && !!window.MediaRecorder && document.featurePolicy?.allowsFeature?.("microphone") !== false;
+const TXT_GRABAR = "🎙 Grabar audio";
 function htmlHistoriaNotas(titulo, items){
-  const sec = seccionDeItems(items), notas = notasDe(sec), b = leer(claveBorrador(sec), {texto: "", audio: null, foto: null, dur: 0});
+  const sec = seccionDeItems(items), notas = notasDe(sec), b = leerBorrador(claveBorrador(sec)), audio = puedeGrabar();
   return `
       <section class="slide banda historia-notas" data-seccion="${esc(sec)}">
         <h3>Notas</h3>
-        <p class="ayuda-fotos"><b>Lo de última hora</b> de ${esc(titulo)}: escribe, graba un audio o toma una foto. Queda con fecha y hora.</p>
+        <p class="ayuda-fotos"><b>Lo de última hora</b> de ${esc(titulo)}: ${audio ? "escribe, graba un audio o toma una foto" : "escribe o toma una foto"}. Queda con fecha y hora en este celular.</p>
         <div class="nota-nueva">
-          <textarea data-nota-texto="${esc(sec)}" rows="3" placeholder="Ej.: el bajista pidió otra base">${esc(b.texto || "")}</textarea>
+          <textarea data-nota-texto="${esc(sec)}" rows="3" placeholder="Ej.: el bajista pidió otra base"></textarea>
           ${b.audio || b.foto ? `<div class="nota-adjuntos">${b.audio ? `<span class="adj">🎙 Audio ${b.dur ? `(${b.dur} s)` : ""} listo</span>` : ""}${b.foto ? `<span class="adj">📷 Foto lista</span>` : ""}</div>` : ""}
           <div class="nota-botones">
-            <button data-nota="grabar" data-sec="${esc(sec)}">🎙 Grabar audio</button>
+            ${audio ? `<button data-nota="grabar" data-sec="${esc(sec)}">${TXT_GRABAR}</button>` : ""}
             <button data-nota="foto" data-sec="${esc(sec)}">📷 Foto</button>
             <button data-nota="guardar" data-sec="${esc(sec)}" class="principal">Guardar nota</button>
           </div>
@@ -36,47 +39,79 @@ function htmlHistoriaNotas(titulo, items){
         </article>`).join("") : `<p class="sub">Todavía no hay notas en esta sección.</p>`}
       </section>`;
 }
+// Lo que se va escribiendo no es parte del dibujo: se pone aparte, y nunca encima de lo que alguien está escribiendo.
+function ponerBorradores(){
+  for (const t of feed.querySelectorAll("[data-nota-texto]")) {
+    const v = leerBorrador(claveBorrador(t.dataset.notaTexto)).texto || "";
+    if (t !== document.activeElement && t.value !== v) t.value = v;
+  }
+}
 const urlsNotas = new Map();
 async function cargarMediaNotas(raiz = feed){
-  for (const el of raiz.querySelectorAll("[data-nota-media]")) {
+  for (const el of raiz.querySelectorAll("[data-nota-media]:not([src])")) {
     const k = el.dataset.notaMedia;
     if (!urlsNotas.has(k)) { const b = await idb("readonly", st => st.get(k)).catch(() => null); if (b) urlsNotas.set(k, URL.createObjectURL(b)); }
     if (urlsNotas.has(k)) el.src = urlsNotas.get(k);
   }
 }
-// Volver a dibujar sin moverse de donde está la persona (mismo reel, misma historia, mismo punto).
-function repintarQuieto(){
-  const id = actual?.id, sl = id && document.querySelector(`#${CSS.escape(id)} .slides`);
-  const lado = sl?.scrollLeft || 0, i = sl ? Math.round(lado / (sl.clientWidth || 1)) : 0, arriba = sl?.children[i]?.scrollTop || 0;
-  pintar(id);
-  requestAnimationFrame(() => { const s2 = id && document.querySelector(`#${CSS.escape(id)} .slides`); if (!s2) return; s2.scrollTo({left: lado, behavior: "instant"}); if (s2.children[i]) s2.children[i].scrollTop = arriba; });
+const repintarQuieto = () => pintar();
+
+let grabando = null, pidiendoMicro = false;   // grabando = {rec, sec, t0, reloj, fin}: fin se cumple cuando el audio quedó guardado
+async function grabarAudio(sec){
+  if (grabando) return pararAudio();
+  if (pidiendoMicro) return;
+  if (!puedeGrabar()) return aviso("Aquí no se puede grabar audio: escribe la nota o toma una foto", 3000);
+  pidiendoMicro = true;
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({audio: true}); }
+  catch { if (EN_MARCO) { sinMicro = true; repintarQuieto(); } return aviso(EN_MARCO ? "Aquí no se puede grabar audio: escribe la nota o toma una foto" : "Sin permiso para el micrófono: actívalo en el navegador", 3000); }
+  finally { pidiendoMicro = false; }
+  const partes = [], borrador = claveBorrador(sec), g = {sec, rec: new MediaRecorder(stream), t0: Date.now()};
+  g.fin = new Promise(listo => {
+    g.rec.ondataavailable = e => { if (e.data.size) partes.push(e.data); };
+    g.rec.onstop = async () => {
+      stream.getTracks().forEach(t => t.stop()); clearInterval(g.reloj);
+      const dur = Math.round((Date.now() - g.t0) / 1000), blob = new Blob(partes, {type: g.rec.mimeType || "audio/mp4"}), k = "nota-audio-" + Date.now().toString(36);
+      grabando = null; marcarGrabando();
+      try { await idb("readwrite", st => st.put(blob, k)); guardarBorrador(borrador, {audio: k, dur}); aviso("Audio listo: toca «Guardar nota»"); }
+      catch { aviso("No se pudo guardar el audio"); }
+      repintarQuieto(); listo();
+    };
+  });
+  g.rec.start();
+  grabando = g; g.reloj = setInterval(marcarGrabando, 300); marcarGrabando();
 }
-let grabando = null;
-async function grabarAudio(btn, sec){
-  if (grabando) { grabando.rec.stop(); return; }
-  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return aviso("Este navegador no deja grabar audio");
-  let stream; try { stream = await navigator.mediaDevices.getUserMedia({audio: true}); } catch { return aviso("Sin permiso para el micrófono"); }
-  const rec = new MediaRecorder(stream), partes = [], t0 = Date.now();
-  rec.ondataavailable = e => { if (e.data.size) partes.push(e.data); };
-  rec.onstop = async () => {
-    stream.getTracks().forEach(t => t.stop()); clearInterval(grabando?.reloj); grabando = null;
-    const blob = new Blob(partes, {type: rec.mimeType || "audio/mp4"}), k = "nota-audio-" + Date.now().toString(36);
-    try { await idb("readwrite", st => st.put(blob, k)); } catch { return aviso("No se pudo guardar el audio"); }
-    const b = leer(claveBorrador(sec), {}); escribir(claveBorrador(sec), {...b, audio: k, dur: Math.round((Date.now() - t0) / 1000)});
-    aviso("Audio listo: toca «Guardar nota»"); repintarQuieto();
-  };
-  rec.start();
-  btn.classList.add("grabando");
-  grabando = {rec, reloj: setInterval(() => { btn.textContent = `⏹ Detener · ${Math.round((Date.now() - t0) / 1000)} s`; }, 300)};
+function pararAudio(){ const g = grabando; if (!g) return Promise.resolve(); if (g.rec.state !== "inactive") g.rec.stop(); return g.fin; }
+function marcarGrabando(){
+  const txt = grabando && `${Math.round((Date.now() - grabando.t0) / 1000)} s`;
+  let seVe = false;
+  for (const b of feed.querySelectorAll('[data-nota="grabar"]')) {
+    const suyo = grabando?.sec === b.dataset.sec, t = suyo ? `⏹ Detener · ${txt}` : TXT_GRABAR;
+    b.classList.toggle("grabando", suyo); if (b.textContent !== t) b.textContent = t;
+    if (suyo) { const r = b.getBoundingClientRect(); seVe = r.width > 0 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; }
+  }
+  let fijo = document.getElementById("grabando-fijo");
+  if (!grabando || seVe) { fijo?.remove(); return; }
+  if (!fijo) {
+    fijo = Object.assign(document.createElement("button"), {id: "grabando-fijo", type: "button"});
+    fijo.addEventListener("click", () => pararAudio()); document.body.append(fijo);
+  }
+  fijo.textContent = `⏹ Grabando · ${txt}`;
 }
-let notaFotoDe = null;
+let notaFotoDe = null, guardandoNota = false;
 
 async function guardarNota(sec){
-  const b = leer(claveBorrador(sec), {}), texto = (document.querySelector(`[data-nota-texto="${CSS.escape(sec)}"]`)?.value || b.texto || "").trim();
-  if (!texto && !b.audio && !b.foto) return aviso("Escribe algo, graba un audio o toma una foto");
-  escribir(claveNotas(), [...todasNotas(), {id: "n-" + Date.now().toString(36), seccion: sec, texto, audio: b.audio || null, foto: b.foto || null, cuando: new Date().toISOString()}]);
-  Almacen.quitar(claveBorrador(sec));
-  huboCambio(); aviso("Nota guardada"); repintarQuieto();
+  if (guardandoNota) return;
+  guardandoNota = true;
+  try {
+    if (grabando?.sec === sec) await pararAudio();
+    const b = leerBorrador(claveBorrador(sec)), campo = document.querySelector(`[data-nota-texto="${CSS.escape(sec)}"]`), texto = (campo?.value || b.texto || "").trim();
+    if (!texto && !b.audio && !b.foto) return aviso("Escribe algo, graba un audio o toma una foto");
+    borradores.set(claveBorrador(sec), {...b, texto});   // si no queda guardada, lo escrito sigue en la pantalla
+    if (!escribir(claveNotas(), [...todasNotas(), {id: "n-" + Date.now().toString(36), seccion: sec, texto, audio: b.audio || null, foto: b.foto || null, cuando: new Date().toISOString()}])) return;
+    quitarBorrador(claveBorrador(sec)); campo?.blur();
+    huboCambio(); aviso("Nota guardada"); repintarQuieto();
+  } finally { guardandoNota = false; }
 }
 
 function htmlFotosPieza(x){
@@ -86,7 +121,7 @@ function htmlFotosPieza(x){
     <div class="fotos-pieza">
       <p class="momento">${t}${fotos.length ? ` · ${fotos.length} ${fotos.length === 1 ? "foto" : "fotos"}` : ""}</p>
       <div class="fila-fotos">${fotos.map(f => `<img data-foto="${esc(f)}" data-banda="${esc(fotoAClave.get(f) || k)}" alt="Foto ${esc(t.toLowerCase())}">`).join("")}</div>
-      <div class="botones-foto"><button data-acc="tomar-foto" data-banda="${esc(k)}">📷 Tomar foto</button><button data-acc="subir-foto" data-banda="${esc(k)}">🖼 Subir</button></div>
+      <div class="botones-foto"><button data-acc="tomar-foto" data-banda="${esc(k)}">📷 Tomar foto</button><button data-acc="tomar-video" data-banda="${esc(k)}">🎥 Grabar video</button><button data-acc="subir-foto" data-banda="${esc(k)}">🖼 Subir</button></div>
     </div>`;
   }).join("");
 }
@@ -94,31 +129,34 @@ function htmlFotosPieza(x){
 /* El holograma que le toca a un grupo de ítems: el del equipo principal que haya (batería antes que
    platillos, ampli antes que bases…). Sin modelo 3D queda el emoji. */
 const holoItems = new Map();
-function htmlHolo(clave, items){
+function htmlHolo(clave, items, real = ""){
   let cat = PRIORIDAD.find(c => items.some(x => x.categoria === c)) || "";
   // Un ítem que es solo el cabezal se dibuja como cabezal, no como caja: dice "head"/"cabezal", o es un
   // ampli de bajo sin ninguna palabra de caja (las cajas dicen 8x10, cabinet, caja, cabina…).
   const CAJA = /(\d ?x ?\d{2}|\b\d{3}e?\b|cab\b|cabinet|caja|cabina|enclosure|bafle|combo)/i;
   if (items.length === 1 && /^Ampli/.test(cat) && (/(head|cabezal)/i.test(items[0].referencia) || (cat === "Ampli bajo" && !CAJA.test(items[0].referencia)))) cat = "Cabezal";
   holoItems.set(clave, items.filter(x => (POR_HOLO[cat] || [cat]).includes(x.categoria)));
-  return `<div class="holo" data-cat="${esc(cat)}" data-holo="${esc(clave)}"><div class="emoji" aria-hidden="true">${EMOJI[cat] || (cat === "Cabezal" ? "🔊" : "🎤")}</div></div>`;
+  return `<div class="holo" data-cat="${esc(cat)}" data-holo="${esc(clave)}"${real ? ` data-real="${esc(real)}"` : ""}><div class="emoji" aria-hidden="true">${EMOJI[cat] || (cat === "Cabezal" ? "🔊" : "🎤")}</div>${real ? `
+          <div class="seg estilo-holo" role="group" aria-label="Cómo se ve"><button data-acc="estilo-holo" data-estilo="real">Real</button><button data-acc="estilo-holo" data-estilo="holograma">Holograma</button></div>` : ""}</div>`;
+}
+const estiloHolo = () => leer(P + "estilo-holo", "real");
+function ponerEstilo(h, tocado){
+  const real = estiloHolo() === "real" && h.dataset.real || "";
+  const marcar = cual => h.querySelectorAll("[data-estilo]").forEach(b => b.setAttribute("aria-pressed", b.dataset.estilo === cual));
+  marcar(real ? "real" : "holograma"); h.classList.toggle("bajando", !!real);
+  holo3d.ponerReal(real).then(bien => {
+    if (real !== (estiloHolo() === "real" && h.dataset.real || "")) return;   // ya se tocó el otro
+    h.classList.remove("bajando");
+    if (bien || !h.isConnected) return;
+    marcar("holograma"); if (tocado) aviso("No bajó la imagen real: revisa la señal", 3000);
+  });
 }
 const POR_HOLO = {"Batería": ["Batería", "Platillos"]};
 const sinTildes = t => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
-// "3.1.-DRUMS: DW, YAMAHA" → "drums", como queda el grupo de los ítems ("Drums").
-const nombreDeGrupo = t => sinTildes(String(t).replace(/^\d{1,2}\s*\.\s*(?:\d{1,2}\s*\.?)?\s*[-–]?\s*/, "").split(":")[0].replace(/[\s:·|–—-]+$/, ""));
 
-/* Modo normal, al estilo reels: hacia abajo se pasa de sección en sección. Primero
-   la portada de la banda (holograma y el listado ahí mismo, compacto y entrando uno a uno) con sus
-   fotos al lado; después una pantalla por sección del rider con, a los lados, solo su información,
-   lo que está en el listado y lo que pidió la banda. */
-// A la derecha de cada reel solo va «›»: sin Listo ni Subir.
-const riel = () => "";
 const pasar = `
     <button class="pasar ant" aria-label="Anterior" disabled>‹</button>
     <button class="pasar sig" aria-label="Siguiente">›</button>`;
-// En los listados compactos va el equipo; las opciones entre paréntesis quedan para el detalle.
-
 const piezasDe = items => items.reduce((s, x) => s + x.cantidad, 0);
 const conSeccionesDe = b => b.secciones.filter(s => s.items.length);
 const idSeccion = (b, j) => `${idBanda(b)}-s${j + 1}`;
@@ -132,154 +170,81 @@ function htmlResumen(bs){
   const faltan = bs.flatMap(b => conSeccionesDe(b).flatMap(s => faltantes(s.items))).length;
   const n = (v, t, cls = "") => `<div class="kpi ${cls}"><b>${v}</b><span>${t}</span></div>`;
   const celda = (x, m) => { const k = fotosPieza(x, m).length; return `<span class="c-foto${k ? " si" : ""}">${k ? "📷" + (k > 1 ? k : "") : "·"}</span>`; };
-  const fila = x => `<li data-item="${esc(x.id)}" class="${chulos.has(x.id) ? "hecho" : ""}"><span class="q">${x.cantidad}</span><span class="t">${esc(corto(x.referencia))}${x.propietario?.tipo === "tercero" ? `<small>${esc(x.propietario.nombre)}</small>` : ""}</span><span class="c-ok"></span>${celda(x, "bodega")}${celda(x, "evento")}</li>`;
+  const fila = x => `<li data-item="${esc(x.id)}"><span class="q">${x.cantidad}</span><span class="t">${esc(corto(x.referencia))}${x.propietario?.tipo === "tercero" ? `<small>${esc(x.propietario.nombre)}</small>` : ""}</span><span class="c-ok"></span>${celda(x, "bodega")}${celda(x, "evento")}</li>`;
   return `
   <article class="reel" id="resumen" style="--h:30" data-n="1" aria-label="Todo el equipo">
     <div class="prog"><i></i></div>
-    <div class="cab"><b>Todo el equipo</b><span class="n">${hayShow() ? (pestana() === "bandas" ? "🎤 Bandas" : "📦 Alistando") : "Administrador"}</span></div>
+    <div class="cab"><b>Todo el equipo</b><span class="n">${hayShow() ? (pestana() === "bandas" ? "🎤 Bandas" : "🕒 Horarios") : "Administrador"}</span></div>
     <div class="slides">
       <section class="slide banda resumen">
         <h3>Todo el equipo</h3>
-        <p class="sub">${esc(V.doc?.nombre || "")} · ${esc(cuandoSeSubio(V.doc?.cuando || "") || "")}</p>
+        ${htmlOrigen()}
         <div class="kpis">${n(piezasDe(todas), "piezas")}${n(listas, "✓ listas", "ok")}${n(con("bodega"), "📷 en bodega")}${n(con("evento"), "📷 en evento")}${n(faltan, "⚠ por revisar", faltan ? "warn" : "")}${n(todasNotas().filter(x => !x.quitada).length, "📝 notas")}</div>
         ${bs.map(b => conSeccionesDe(b).map((s, j) => `
-        <button class="r-seccion" data-acc="ir-seccion" data-id="${esc(idSeccion(b, j))}">${esc(s.grupo || "Sin sección")}${bs.length > 1 ? ` · ${esc(b.nombre)}` : ""} <span>›</span></button>
+        <button class="r-seccion" data-acc="ir-seccion" data-id="${esc(idSeccion(b, j))}">${esc(s.grupo || "Listado")}${bs.length > 1 ? ` · ${esc(b.nombre)}` : ""} <span>›</span></button>
         <div class="excel"><div class="cab-xl r-cab"><span>Cant</span><span>Equipo</span><span>✓</span><span>Bod.</span><span>Ev.</span></div>
           <ul class="lista">${s.items.map(fila).join("")}</ul></div>
         ${faltantes(s.items).length ? `<p class="falta-aviso">⚠ Le falta: <b>${faltantes(s.items).map(r => esc(r.pieza)).join("</b>, <b>")}</b></p>` : ""}`).join("")).join("")}
       </section>
     </div>
-    ${riel("resumen")}
   </article>`;
 }
 
-/* Las pantallas de una banda en modo normal, para el feed y el índice. */
-function pantallasBanda(b){
-  const secs = conSeccionesDe(b), piezas = piezasDe(b.items);
-  return [
-    {id: idBanda(b), e: b.artistaId ? "🎤" : "📋", nombre: b.nombre, x: `${piezas} ${piezas === 1 ? "pieza" : "piezas"}`, html: () => htmlBanda(b)},
-    ...secs.map((s, j) => {
-      const p = piezasDe(s.items);
-      return {id: idSeccion(b, j), e: EMOJI[PRIORIDAD.find(c => s.items.some(x => x.categoria === c))] || "·", nombre: `${s.grupo || "Sin sección"}`, sub: true, x: `${p} ${p === 1 ? "pieza" : "piezas"}`, html: () => htmlSeccion(b, s, j, secs.length)};
-    }),
-  ];
+function entradaBanda(b){
+  const piezas = piezasDe(b.items);
+  return {id: idBanda(b), e: b.artistaId ? "🎤" : "📋", nombre: b.nombre, x: `${piezas} ${piezas === 1 ? "pieza" : "piezas"}`, html: () => htmlBanda(b)};
 }
 
+const fotosMontaje = sh => Object.values(sh?.fotos || {}).flat().map(u => "url:" + u);
+function slideStagePlot(sh){
+  const {nav, aros} = arosConBotones(sh), falta = {"cargando": "Cargando el stage plot…", "sin señal": "Sin señal: el stage plot sale apenas vuelva."}[showSitio.planos] || "Todavía no está el stage plot de esta banda.";
+  return `
+      <section class="slide banda" style="overflow-y:auto">
+        <h3>Stage plot</h3>
+        <p class="sub">${esc(sh.nombre)}${sh.show ? ` · Show ${esc(sh.show)}` : ""}${sh.stage ? ` · Stage ${esc(sh.stage)}` : ""}</p>
+        ${nav}${imgsPlot(sh, aros) || `<p class="sub" style="margin-top:12px">${falta}</p>`}
+        ${htmlPlatillosUsados(sh)}
+      </section>`;
+}
+function htmlPlatillosUsados(sh){
+  const p = sh.platillos; if (!p?.lista?.length) return "";
+  return `
+        <div class="platillos-usados" style="margin-top:14px;padding:10px 12px;border-left:3px solid var(--accent);background:rgba(var(--velo),.06);border-radius:0 10px 10px 0">
+          <p style="margin:0 0 6px;font:700 18px/1 var(--display);text-transform:uppercase;letter-spacing:.04em">🥁 Platillos que se usaron</p>
+          ${p.nota ? `<p class="sub" style="margin:0 0 6px">${esc(p.nota)}</p>` : ""}
+          <ul style="margin:0;padding-left:18px;font-size:15px;line-height:1.45">${p.lista.map(x => `<li>${esc(x)}</li>`).join("")}</ul>
+          ${p.pidio ? `<p class="sub" style="margin:8px 0 0">${esc(p.pidio)}</p>` : ""}
+        </div>`;
+}
 function htmlBanda(b){
   const piezas = piezasDe(b.items), dudosos = b.items.filter(x => x.porConfirmar).length, id = idBanda(b);
-  const secs = conSeccionesDe(b);
-  let k = 0;
-  const vivo = b.secciones.map(s => `
-        ${b.secciones.length > 1 || s.grupo ? `<li class="tit" style="--i:${k++}">${esc(s.grupo || "Sin sección")}</li>` : ""}
-        ${s.items.map(x => `<li style="--i:${k++}" data-item="${esc(x.id)}" class="${x.porConfirmar ? "dudoso" : ""}${chulos.has(x.id) ? " hecho" : ""}"><b>${x.cantidad}</b> ${esc(corto(x.referencia))}</li>`).join("")}`).join("");
-  return `
-  <article class="reel" id="${esc(id)}" style="--h:20" data-n="2" aria-label="${esc(b.nombre)}">
-    <div class="prog"><i></i><i></i></div>
-    <div class="cab"><b>${esc(b.nombre)}</b></div>
-    <div class="slides">
+  const secs = conSeccionesDe(b), sh = showBanda(b), ib = inputDe(sh);
+  const pantallas = [`
       <section class="slide portada portada-banda">
-        ${htmlHolo(`${id}|todo`, b.items)}
+        ${htmlHolo(`${id}|todo`, b.items, window.TARIMAS?.[slug(b.id)])}
         ${htmlOrigen()}
         ${capituloDe(b)}
         <h2${b.nombre.length > 18 ? ' class="largo"' : ""}>${esc(b.nombre)}</h2>
         ${dudosos ? `<p class="sub" style="margin:4px 0 8px"><span class="chip warn">${dudosos} por confirmar</span></p>` : ""}
-        ${secs.length > 1 ? `<nav class="ir-secciones" aria-label="Secciones">${secs.map((s, j) => `<button data-acc="ir-seccion" data-id="${esc(idSeccion(b, j))}"><span aria-hidden="true">${EMOJI[PRIORIDAD.find(c => s.items.some(x => x.categoria === c))] || "·"}</span>${esc(s.grupo || "Sin sección")}${faltantes(s.items).length ? ` <b class="ojo">⚠ ${faltantes(s.items).length}</b>` : ""}</button>`).join("")}</nav>` : ""}
-        <ul class="vivo">${vivo}</ul>
-        ${AYUDA && secs.length ? `<p class="pista">${PC ? "Baja con ↓ para ir sección por sección" : "Desliza hacia arriba para ir sección por sección"}</p>` : ""}
-      </section>
+        ${secs.length > 1 ? `<nav class="ir-secciones" aria-label="Secciones">${secs.map((s, j) => `<button data-acc="ir-seccion" data-id="${esc(id)}"><span aria-hidden="true">${EMOJI[PRIORIDAD.find(c => s.items.some(x => x.categoria === c))] || "·"}</span>${esc(s.grupo || "Listado")}${faltantes(s.items).length ? ` <b class="ojo">⚠ ${faltantes(s.items).length}</b>` : ""}</button>`).join("")}</nav>` : ""}
+      </section>`,
+    slideListado(b.nombre, b), sh && slideStagePlot(sh), ib && slideInputList(ib), `
       <section class="slide banda">
         <h3>Fotos</h3>
         ${V.puede.planilla && ENTORNO.rutas.planilla && b.items.length ? `<p class="sub"><button class="ir-planilla" style="margin:0" data-acc="planilla" data-banda="${esc(b.id)}">Planilla .xlsx</button></p>` : ""}
         ${htmlFotos(b)}
-      </section>
-    </div>
-    ${pasar}
-    ${riel(id)}
-  </article>`;
-}
-
-/* Una sección del rider es una pantalla del reel (hacia abajo). A los lados, solo tres: la
-   información (holograma, opciones de marca, resumen), lo que está en el listado y lo que pidió la
-   banda. */
-function htmlSeccion(b, s, j, total){
-  const id = idSeccion(b, j), titulo = s.grupo || "Sin sección";
-  const pide = pedidoDeSeccion(b, s);
-  const op = pide.find(r => r.tipo === "grupo" && r.opciones)?.opciones;
-  const piezas = piezasDe(s.items), dudosos = s.items.filter(x => x.porConfirmar).length;
-  const trae = s.items.filter(x => x.propietario?.nombre === "la banda").length;
-  const otros = [...new Set(s.items.filter(x => x.propietario?.tipo === "tercero" && x.propietario.nombre !== "la banda").map(x => x.propietario.nombre))];
-  const cats = [...new Set(s.items.map(x => x.categoria))];
+      </section>`,
+    htmlHistoriaNotas(b.nombre, b.items)].filter(Boolean);
   return `
-  <article class="reel" id="${esc(id)}" style="--h:${HUE[PRIORIDAD.find(c => s.items.some(x => x.categoria === c))] ?? 20}" data-n="5" aria-label="${esc(titulo)} · ${esc(b.nombre)}">
-    <div class="prog"><i></i><i></i><i></i><i></i><i></i></div>
-    <div class="cab"><b>${esc(titulo)}</b><span class="n">${esc(b.nombre)} · ${j + 1}/${total}</span></div>
-    <div class="slides">
-      <section class="slide portada seccion-portada">
-        ${htmlHolo(`${id}|todo`, s.items)}
-        <h2${titulo.length > 18 ? ' class="largo"' : ""}>${esc(titulo)}</h2>
-        ${op ? `<p class="opciones">Opciones de la banda: <b>${op.map(esc).join("</b>, <b>")}</b>. Es una sola, de cualquiera de esas marcas.</p>` : ""}
-        ${htmlFaltan(s.items, false)}
-        <p class="chips-pieza">${cats.map(c => `<span class="chip">${esc(c)}</span>`).join("")}${trae ? `<span class="chip ter">${trae} lo trae la banda</span>` : ""}${otros.map(n => `<span class="chip ter">Proveedor: ${esc(n)}</span>`).join("")}${dudosos ? `<span class="chip warn">${dudosos} por confirmar</span>` : ""}</p>
-        ${AYUDA ? `<p class="pista">${PC ? "Pasa con › para ver el listado, lo que pidió la banda, las fotos y las notas" : "Desliza para ver el listado, lo que pidió la banda, las fotos y las notas"} <span class="flecha">→</span></p>` : ""}
-      </section>
-      <section class="slide banda">
-        <h3>En el listado</h3>
-        <p class="sub">${esc(titulo)} · toca una pieza para marcarla ✓ · › para ver más</p>
-        <div class="excel"><div class="cab-xl"><span>Cant</span><span>Requerimiento</span></div>${htmlFicha({secciones: [{grupo: "", items: s.items}], items: s.items}, null)}</div>
-        ${htmlFaltan(s.items, true)}
-      </section>
-      <section class="slide banda">
-        <h3>Lo que pidió la banda</h3>
-        ${pide.length ? htmlPedido(pide) : `<p class="sub">No está el texto del rider de esta sección. Vuelve a subir el documento para verlo.</p>`}
-      </section>
-      ${htmlHistoriaFotos(titulo, s.items)}
-      ${htmlHistoriaNotas(titulo, s.items)}
-    </div>
+  <article class="reel" id="${esc(id)}" style="--h:20" data-n="${pantallas.length}" aria-label="${esc(b.nombre)}">
+    <div class="prog">${"<i></i>".repeat(pantallas.length)}</div>
+    <div class="cab"><b>${esc(b.nombre)}</b></div>
+    <div class="slides">${[...["", ...pantallas], ""].join(CORTE)}</div>
     ${pasar}
-    ${riel(id)}
   </article>`;
 }
+
 const idBanda = b => "banda-" + slug(b.id);
-
-/* Lo que pidió la banda, como viene en el rider: cada renglón con lo que quedó de él en el listado,
-   las opciones de marca y lo que no va (tachado, con el motivo). */
-function htmlPedido(renglones){
-  const enListado = new Map(datos().items.map(x => [x.id, x]));
-  const fila = r => {
-    if (r.tipo === "grupo") return `<h4 class="seccion">${esc(r.texto)}</h4>${r.opciones ? `<p class="opciones">Opciones de la banda: <b>${r.opciones.map(esc).join("</b>, <b>")}</b>. Es una sola, de cualquiera de esas marcas.</p>` : ""}`;
-    if (r.tipo === "item") {
-      const x = enListado.get(r.itemId);
-      return `<li class="pide"${x ? ` data-item="${esc(x.id)}"` : ""}><span class="t">${esc(r.texto)}</span><span class="va${x ? "" : " no"}">${x ? `→ ${x.cantidad} × ${esc(x.referencia)}` : "→ quitado del listado"}</span></li>`;
-    }
-    if (r.tipo === "fuera") return `<li class="pide fuera"><span class="t">${esc(r.texto)}</span><span class="va no">no va: ${esc(r.motivo || "no es backline")}</span></li>`;
-    if (r.tipo === "alternativa") return `<li class="pide nota"><span class="t">${esc(r.texto)}</span><span class="va no">alternativa, no suma</span></li>`;
-    return `<li class="pide nota"><span class="t">${esc(r.texto)}</span></li>`;
-  };
-  // Las secciones del rider abren y cierran su propia lista.
-  let html = "", abierta = false;
-  for (const r of renglones) {
-    if (r.tipo === "grupo") { if (abierta) html += "</ul>"; abierta = false; html += fila(r); continue; }
-    if (!abierta) { html += '<ul class="lista">'; abierta = true; }
-    html += fila(r);
-  }
-  if (abierta) html += "</ul>";
-  const n = renglones.filter(r => r.tipo === "item").length, quedaron = renglones.filter(r => r.tipo === "item" && enListado.has(r.itemId)).length;
-  return `<p class="resumen-pide">Así viene en el rider. ${n} ${n === 1 ? "renglón pide equipo" : "renglones piden equipo"}; ${quedaron} ${quedaron === 1 ? "quedó" : "quedaron"} en el listado.</p>
-        <div class="rider">${html}</div>`;
-}
-
-/* Los renglones del rider que son de una sección: el bloque que empieza en su título, o el que tiene
-   sus ítems. Lo de antes del primer título ("3. BACKLINE") no es de ninguna. */
-function pedidoDeSeccion(b, s){
-  const pedido = b.artistaId && (datos().pedidos || []).find(p => p.artistaId === b.artistaId);
-  if (!pedido?.renglones?.length) return [];
-  const ids = new Set(s.items.map(x => x.id)), bloques = [];
-  for (const r of pedido.renglones) {
-    if (r.tipo === "grupo") bloques.push([r]);
-    else if (bloques.length) bloques.at(-1).push(r);
-  }
-  return bloques.filter(bl => nombreDeGrupo(bl[0].texto) === sinTildes(s.grupo) || bl.some(r => ids.has(r.itemId))).flat();
-}
 
 /* De qué documento sale lo que se ve y cuándo se subió en este celular, para que no aparezca
    una banda sin saber de dónde. */
@@ -292,19 +257,20 @@ function cuandoSeSubio(iso){
 }
 function htmlOrigen(){
   if (!V?.doc) return "";
-  const c = cuandoSeSubio(V.doc.cuando);
+  const c = leer(P + "docs-de-lista", []).includes(V.doc.nombre) ? "" : cuandoSeSubio(V.doc.cuando);
   return `<p class="origen">Del documento <b>${esc(V.doc.nombre)}</b>${c ? ` · subido ${esc(c)}` : ""}</p>`;
 }
 
 function htmlNada(){
   const t = V.filtro.texto.trim();
+  const fh = hayShow() && filtroHoy(), hoyTxt = fh ? String(diaDe(fh[0]) || "día de hoy").replace(/\s+de\s+[a-záéíóú]+$/i, "") : "";
   return `
   <article class="reel vacio-busqueda" id="nada" data-n="1" aria-label="Sin resultados" style="--h:0">
     <div class="slides"><section class="slide">
       <div class="encontre" aria-hidden="true"><strong>0</strong></div>
       <h2 style="font-family:var(--display);text-transform:uppercase;margin:0">No encontré ${t ? `«${esc(t)}»` : "nada con esos filtros"}</h2>
-      <p class="sub">Busca con otra palabra o quita los filtros.</p>
-      <div class="botones"><button class="btn" data-acc="limpiar">Quitar filtros</button></div>
+      <p class="sub">${hoyTxt ? `Ninguna banda del ${esc(hoyTxt)} lo pide. Busca con otra palabra, quita los filtros o mira los otros días.` : "Busca con otra palabra o quita los filtros."}</p>
+      <div class="botones"><button class="btn" data-acc="limpiar">Quitar filtros</button>${hoyTxt ? '<button class="btn sec" data-acc="todos-los-dias">📅 Ver todos los días</button>' : ""}</div>
     </section></div>
   </article>`;
 }
@@ -319,9 +285,10 @@ function contar(el){
 }
 
 /* Holograma 3D de la rama de reconocimiento-3d en la portada. Si no hay WebGL se queda el emoji. */
-let holo3d = null;
-const holo3dListo = import("./holograma.js?v=4").then(m => holo3d = m).catch(() => null);
+let holo3d = null, holo3dListo = null;
 function holograma(r){
+  if (!V?.doc || !r) return;
+  holo3dListo ??= import("./holograma.js?v=23").then(m => holo3d = m).catch(() => null);
   holo3dListo.then(() => {
     // El de la pantalla que se ve: la portada o la sección a la que se deslizó.
     const s = r.querySelector(".slides"), slides = s ? [...s.children] : [];
@@ -332,6 +299,7 @@ function holograma(r){
       if (!holo3d.mostrar(h, tipo, holoItems.get(h.dataset.holo) ?? cats.find(c => c.id === r.id)?.items, h.dataset.cat)) return;
       document.querySelectorAll(".holo.con3d").forEach(x => x !== h && x.classList.remove("con3d"));
       h.classList.add("con3d");
+      ponerEstilo(h);
     } catch { holo3d = null; }
   });
 }

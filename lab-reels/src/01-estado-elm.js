@@ -8,41 +8,137 @@ function estadoGuardado(){
   const viejo = leer(P + "doc", null);
   return viejo ? {doc: viejo} : null;
 }
-const tablero = Elm.Tablero.init({flags: estadoGuardado()});
+const alAbrir = estadoGuardado();
+const tablero = Elm.Tablero.init({flags: alAbrir});
 let V = null;                 // la última vista que mandó Elm
 let arrancado = false;
 let destinoPendiente = null;  // a qué reel ir cuando llegue la próxima vista
-const enviar = m => tablero.ports.entrada.send(m);
-tablero.ports.guardar.subscribe(v => { escribir(P + "tablero", v); escribir(P + "doc", null); });
+const documentos = {pruebas: alAbrir?.pruebas || alAbrir?.doc || null, evento: alAbrir?.evento || null};
+function enviar(m){
+  const cual = V?.espacio === "evento" ? "evento" : "pruebas";
+  if (m.tipo === "cargar") documentos[V?.perfil === "admin" ? cual : "pruebas"] = m.doc;   // la misma regla de Elm
+  if (m.tipo === "cargar-evento") documentos.evento = m.doc;
+  if (m.tipo === "borrar") documentos[cual] = null;
+  tablero.ports.entrada.send(m);
+}
+let esperadas = 0, tEsperadas = null, porGuardar = null;
+function enviarVarios(ms){
+  if (!ms.length) return;
+  esperadas += ms.length; esperarVistas(); ms.forEach(enviar);
+}
+// Si alguna no contesta (un mensaje que Elm no entiende), se dibuja con lo que haya.
+function esperarVistas(){ clearTimeout(tEsperadas); tEsperadas = setTimeout(() => { if (esperadas) { esperadas = 0; mostrarVista(); } }, 500); }
+const guardarTablero = v => { if (escribir(P + "tablero", v)) escribir(P + "doc", null); };   // lo viejo solo se quita si lo nuevo quedó
+tablero.ports.guardar.subscribe(v => { if (esperadas) porGuardar = v; else { porGuardar = null; guardarTablero(v); } });
 tablero.ports.error.subscribe(e => console.warn("tablero:", e));
 tablero.ports.vista.subscribe(v => {
   V = v;
+  if (esperadas && --esperadas) return esperarVistas();
+  clearTimeout(tEsperadas); mostrarVista();
+});
+function mostrarVista(){
+  if (porGuardar) { guardarTablero(porGuardar); porGuardar = null; }
   cargarFotosSitio();
   if (arrancado) setTimeout(() => recuperarPiezas().catch(() => {}).then(() => asegurarShow()).catch(() => {}), 600);
   pintarBarra();
   if (!arrancado) return;   // la primera vista la pinta el arranque
-  const destino = destinoPendiente ?? (actual && document.getElementById(actual.id) ? actual.id : null);
-  // Al volver a dibujar (una foto, un chulo…) se queda en el mismo panel del reel, no vuelve al primero.
-  const lado = !destinoPendiente && destino ? document.querySelector(`#${CSS.escape(destino)} .slides`)?.scrollLeft : 0;
-  destinoPendiente = null;
+  const destino = destinoPendiente; destinoPendiente = null;
   pintar(destino);
-  if (lado) requestAnimationFrame(() => { const sl = document.querySelector(`#${CSS.escape(destino)} .slides`); if (sl) sl.scrollTo({left: lado, behavior: "instant"}); });
   if (!document.getElementById("filtros").hidden) pintarFiltros();
-});
+  irAlEnlace();
+}
+let hashPendiente = location.hash.length > 1 && location.hash !== "#intro" ? location.hash.slice(1) : null;
+function irAlEnlace(){
+  const el = hashPendiente && document.getElementById(hashPendiente);
+  if (el) el.scrollIntoView();
+}
+// Se sigue respetando mientras arranca (cada repintada vuelve a la banda del enlace); se suelta al tocar o a los 8 s.
+function soltarEnlace(){ const soltar = () => { hashPendiente = null; }; ["touchstart","wheel","keydown","pointerdown"].forEach(t => addEventListener(t, soltar, {once: true, passive: true})); setTimeout(soltar, 8000); }
+if (hashPendiente) soltarEnlace();
 
-/* El chulo verde: tocar un ítem del listado lo marca como listo, y otro toque lo
-   quita. Se guarda en el dispositivo, por documento. La hoja de detalle queda en el «›» del renglón. */
+// Las cuentas del horario viven en backline/horario.js (se prueban en Node); aquí solo se les ponen nombres cortos.
+const {tramo, minDeTrabajo, fechaDe, esHoy, yaPaso, enOrden, bandaDeAhora, horaTxt} = Horario;
+const diaTrabajo = () => Horario.diaTrabajo(Date.now());
+const pasoBanda = artistaId => yaPaso(diaDe(showSitio?.bandas?.find(x => x.id === artistaId) || {}));
+/* En tiempo real: revisa la hora cada 30 s y, cuando entra otra banda, salta a ella. Si alguien tocó la pantalla
+   hace menos de 1 minuto, espera para no sacarlo de lo que está mirando. */
+let bandasDelShow = null, bandaAuto = null, ultimoToque = 0;
+["touchstart","wheel","keydown","pointerdown"].forEach(t => addEventListener(t, () => { ultimoToque = Date.now(); }, {passive: true}));
+async function irALaBandaDeAhora(inicial){
+  if (inicial && (hashPendiente || location.hash.length > 1)) return;
+  if (!bandasDelShow) {
+    const doc = new URLSearchParams(window.LISTA_FIJA || location.search || "").get("doc"); if (!doc) return;
+    try { bandasDelShow = (await leerShow(doc))?.bandas || []; } catch { return; }   // sin señal: en la próxima vuelta
+  }
+  pintarLetrero();
+  const hoy = new Date(), x = bandaDeAhora(bandasDelShow, hoy);
+  const clave = x ? x.b.id + "|" + x.que : null;
+  if (!x || clave === bandaAuto) return;
+  if (!inicial && Date.now() - ultimoToque < 60000) return;   // está mirando algo: se intenta en la próxima vuelta
+  bandaAuto = clave;
+  const id = "banda-" + slug(x.b.id);
+  if (inicial) { if (hashPendiente) return; hashPendiente = id; soltarEnlace(); irAlEnlace(); }
+  else document.getElementById(id)?.scrollIntoView({behavior: "smooth"});
+  const ahora = minDeTrabajo(hoy);
+  aviso(`${x.t[0] <= ahora ? "Ahora" : "Sigue"}: ${x.b.nombre} · ${x.que}`);
+}
+setInterval(() => irALaBandaDeAhora(false).catch(() => {}), 30000);
+function pintarLetrero(){
+  if (!bandasDelShow) return;
+  const {ya, sig} = Horario.ahoraYSigue(bandasDelShow, new Date());
+  let el = document.getElementById("letrero-ahora");
+  if (!ya && !sig) { el?.remove(); return; }
+  if (!el) {
+    el = document.createElement("div"); el.id = "letrero-ahora";
+    el.style.cssText = "position:fixed;z-index:9;left:10px;right:70px;bottom:calc(env(safe-area-inset-bottom) + 10px);background:rgba(var(--fondo-rgb),.92);backdrop-filter:blur(8px);border-left:4px solid var(--accent);border-radius:8px;padding:7px 10px;font-size:13px;line-height:1.4;color:var(--ink);cursor:pointer";
+    el.addEventListener("click", e => { const id = e.target.closest("[data-banda]")?.dataset.show; if (id) irABandaShow(id); });
+    document.body.append(el);
+  }
+  const fila = (rot, x, cuando) => `<div data-banda="banda-${esc(slug(x.b.id))}" data-show="${esc(x.b.id)}"><b style="color:var(--accent)">${rot}:</b> ${esc(x.b.nombre)} · ${x.que === "show" ? "🎤 show" : "🎚 prueba"} ${cuando}</div>`;
+  el.innerHTML = (ya ? fila("Ahora", ya, "hasta " + horaTxt(ya.t[1])) : "") + (sig ? fila("Sigue", sig, horaTxt(sig.t[0])) : "");
+}
+setInterval(pintarLetrero, 30000);
+function irABandaShow(showId){
+  const esta = () => document.getElementById("banda-" + slug(showId));
+  if (datosCompletos().items.some(x => x.artistaId === showId)) {
+    if (!esta() && hayShow() && pestana() !== "bandas") { escribir(P + "pestana", "bandas"); pintarPestanas(); pintar(null); }
+    if (!esta() && V.hayFiltro) { document.getElementById("buscar").value = ""; enviar({tipo: "limpiar"}); }
+    if (!esta() && diaElegido()) elegirDia("");
+  }
+  const el = esta();
+  if (el) { const s = el.querySelector(".slides"); if (s) s.scrollTo({top: 0, left: 0, behavior: "instant"}); el.scrollIntoView({behavior: "smooth"}); return; }
+  // Sin listado: su fila en Horarios.
+  if (pestana() !== "horarios") { escribir(P + "pestana", "horarios"); pintarPestanas(); pintar(null); }
+  const fila = () => document.querySelector(`#horarios [data-banda-hor="${CSS.escape(showId)}"]`);
+  if (!fila() && diaElegido()) elegirDia("");
+  document.getElementById("horarios")?.scrollIntoView({behavior: "smooth"});
+  setTimeout(() => fila()?.scrollIntoView({behavior: "smooth", block: "center"}), 350);
+}
+
 /* Se guardan por pieza (banda, sección y nombre), no por el número del ítem: así sobreviven a volver a abrir
    la misma lista o a que la lista se actualice. Antes se guardaban por "nombre|cuando" + "doc-N"; esos se
    recuperan al cargar (ver migrarChulos). */
 const claveChulos = () => P + "chulos2:" + (V?.doc ? V.doc.nombre : "");
 
 let chulos = new Set();   // ids de ítems del documento abierto que tienen chulo
+/* Los cambios hechos a mano van en una capa encima de la lista (backline/ediciones.js). `origen` es lo que decía la
+   lista de cada pieza cambiada: con eso el chulo y las fotos siguen con su pieza aunque le cambien el nombre. */
+const claveDoc = doc => doc.nombre + "|" + doc.cuando;
+let origenGuardado = leer(P + "origen", null);
+const origen = () => { const doc = docCompleto(); return doc && origenGuardado?.doc === claveDoc(doc) ? origenGuardado : Ediciones.VACIO; };
+function guardarOrigen(doc, o){ origenGuardado = {doc: claveDoc(doc), ...o}; escribir(P + "origen", origenGuardado); }
+const refOriginal = x => origen().piezas[x.id]?.antes?.referencia ?? x.referencia;
+function clavesDeChulo(d){
+  const m = Ediciones.clavesDe(d.items, piezaDe), o = origen().piezas;
+  for (const x of d.items) if (o[x.id]?.clave) m.set(x.id, o[x.id].clave);
+  return m;
+}
 function cargarChulos(){
   const d = V?.doc ? datos() : null; if (!d) { chulos = new Set(); return; }
   const guardadas = new Set(leer(claveChulos(), []));
   migrarChulos(d, guardadas);
-  chulos = new Set(d.items.filter(x => guardadas.has(piezaDe(x))).map(x => x.id));
+  const claves = clavesDeChulo(datosCompletos());
+  chulos = new Set(d.items.filter(x => guardadas.has(claves.get(x.id))).map(x => x.id));
 }
 function migrarChulos(d, guardadas){
   const viejas = Almacen.claves().filter(k => k.startsWith(P + "chulos:" + V.doc.nombre + "|"));
@@ -62,9 +158,9 @@ function migrarChulos(d, guardadas){
 }
 function marcarChulo(id){
   const x = datos().items.find(i => i.id === id); if (!x) return;
-  const guardadas = new Set(leer(claveChulos(), [])), k = piezaDe(x);
+  const guardadas = new Set(leer(claveChulos(), [])), k = clavesDeChulo(datosCompletos()).get(x.id) || piezaDe(x);
   guardadas.has(k) ? guardadas.delete(k) : guardadas.add(k);
-  escribir(claveChulos(), [...guardadas]);
+  if (!escribir(claveChulos(), [...guardadas])) return;   // sin espacio: no se pinta un chulo que no quedó
   chulos.has(id) ? chulos.delete(id) : chulos.add(id);
   document.querySelectorAll(`[data-item="${CSS.escape(id)}"]`).forEach(el => el.classList.toggle("hecho", chulos.has(id)));
   navigator.vibrate?.(15);
@@ -77,13 +173,11 @@ const cargarListos = () => { listos = new Set(leer(P + "listos:doc", [])); };
 const guardarListos = () => escribir(P + "listos:doc", [...listos]);
 const VACIO = {artistas: [], dias: [], bloques: [], stagePlots: [], items: []};
 const datos = () => V?.doc?.datos || VACIO;
+const docCompleto = () => documentos[V?.espacio === "evento" ? "evento" : "pruebas"] || V?.doc || null;
+const datosCompletos = () => docCompleto()?.datos || VACIO;
 const titulo = () => V?.doc ? V.doc.nombre : "Sube un documento para empezar";
 const festival = () => V?.modo === "festival";
 
-/* Siempre los mismos reels, en este orden (In ears y Consolas desde el 2026-10-08). Se respeta cómo agrupa la banda: lo que
-   pidió en el bloque del bajo (una mesa de percusión) se queda en Bajo, y los platillos del
-   bloque de batería, en Batería. Un grupo que no es de un instrumento ("Tarimas", "Vientos",
-   "DJ") no es un reel: cada ítem va por su categoría y lo que no es instrumento, a Extras. */
 /* El holograma de cada reel: el del equipo principal del grupo (en "Teclado" sin teclados,
    solo bases, salen las bases) y armado solo con lo que pide ese grupo. */
 const PRINCIPAL = {"Batería": ["Batería", "Platillos"], "Bajo": ["Ampli bajo", "Bajo"], "Guitarra": ["Ampli guitarra", "Guitarra"], "Teclado": ["Teclado"]};
@@ -95,6 +189,10 @@ function catHolograma(reel, items){
   if (reel === "Extras") return reel;   // Extras lleva su emoji, no holograma
   return [...(PRINCIPAL[reel] || [reel]), ...PRIORIDAD].find(c => hay.has(c)) || reel;
 }
+
+const normRef = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+const canonRef = t => { const n = normRef(t), c = showSitio.mismo?.[n]; return c ? normRef(c) : n; };
+const showMeta = id => { const b = showSitio.bandas.find(x => x.id === id); return b && b.dia && b.stage ? b : null; };
 
 /* Agrupa los ítems por reel: totales por día (se suman), "a tener" = máximo entre días,
    resumen por referencia y una ficha por banda. */
@@ -122,9 +220,15 @@ function armar(d){
     const refs = new Map(), bandas = new Map();
     for (const it of items) {
       porDia[it.diaId] = (porDia[it.diaId] || 0) + it.cantidad;
-      const r = refs.get(it.referencia) || {ref: it.referencia, dias:{}};
-      r.dias[it.diaId] = (r.dias[it.diaId] || 0) + it.cantidad;
-      refs.set(it.referencia, r);
+      // Con show.json (día y stage de cada banda): las bandas de un mismo stage tocan una tras otra y
+      // comparten el equipo, así que por stage cuenta lo máximo de una banda; los stages del día se suman.
+      // La misma pieza escrita distinto en otra hoja («mismo» en el show.json) cuenta como una sola.
+      const m = showMeta(it.artistaId), rk = canonRef(it.referencia);
+      const r = refs.get(rk) || {ref: showSitio.mismo?.[normRef(it.referencia)] || it.referencia, dias:{}};
+      const dk = m ? "todo" : it.diaId, sk = m ? m.stage : it.artistaId;   // el equipo de cada stage se queda todos los días (igual que el consolidado)
+      const dd = r.dias[dk] || (r.dias[dk] = {}), ss = dd[sk] || (dd[sk] = {});
+      ss[it.artistaId] = (ss[it.artistaId] || 0) + it.cantidad;
+      refs.set(rk, r);
       if (it.sinBanda) continue; // listado general: solo en los totales
       const k = it.diaId + "|" + it.artistaId;
       if (!bandas.has(k)) bandas.set(k, {nombre: art[it.artistaId] || it.artistaId, dia: dia[it.diaId], show: show[k], plot: plot[it.artistaId], items: []});
@@ -157,7 +261,8 @@ function armar(d){
       }
       b.secciones = secciones.filter(s => s.items.some(it => reelDe(it) === cat));
     }
-    const resumen = [...refs.values()].map(r => ({ref: r.ref, q: Math.max(...Object.values(r.dias))})).sort((a,b) => porGrupo ? 0 : b.q - a.q || a.ref.localeCompare(b.ref));   // con grupos, como en el rider
+    const resumen = [...refs.values()].map(r => ({ref: r.ref, q: Math.max(...Object.values(r.dias).map(dd =>
+      Object.values(dd).reduce((s, ss) => s + Math.max(...Object.values(ss)), 0)))})).sort((a,b) => porGrupo ? 0 : b.q - a.q || a.ref.localeCompare(b.ref));   // con grupos, como en el rider
     const orden = [...bandas.values()].sort((a,b) => (a.dia + (a.show?.inicio || "")).localeCompare(b.dia + (b.show?.inicio || "")));
     // Lo grande de la portada son las bandas (por banda y día) que tienen algo en este reel.
     const equipos = orden.filter(b => b.items.length).length;
@@ -167,15 +272,12 @@ function armar(d){
   });
 }
 
-/* Quién pone el equipo: "ARTISTA" es la banda; "CN", "propio" o nada, nosotros; otro nombre es el
-   proveedor que lo trae (una sigla corta queda en mayúsculas). */
 function dueno(p){
   if (p === "ARTISTA") return {tipo: "tercero", nombre: "la banda"};
   if (!p || /^(cn|propio|producci[oó]n)$/i.test(p)) return {tipo: "propio"};
   return {tipo: "tercero", nombre: /^[A-Z]{2,4}$/.test(p) ? p : p.toLowerCase().replace(/(^|\s)\p{L}/gu, m => m.toUpperCase())};
 }
 
-/* Lo que devuelve el lector → el formato de datos de la app, para armar los reels. */
 function aDatos(ext, traza){
   // Los reels son por banda: lo que el lector marcó como listado general (la hoja no dice de qué
   // banda es) no sale como si fuera una banda, pero sí entra en los totales de fondo.
@@ -210,10 +312,6 @@ function aDatos(ext, traza){
     pedidos: pedidosDe(ext, traza, fuente, items)};
 }
 
-/* Lo que pidió cada banda, tal como viene en el rider: los renglones de su backline en orden, con lo
-   que el lector hizo de cada uno (ítem del listado, título con opciones, nota o "no es backline").
-   Así se ve aparte lo que pidió la banda y lo que quedó en el listado. Solo con un documento:
-   con varios, los números de ítem de la traza son de cada archivo. */
 const PRIVADO = /@|\+?\d[\d\s().-]{7,}\d|\bwww\.|https?:/i;
 function pedidosDe(ext, traza, fuente, items){
   if (!traza?.length || new Set(traza.map(r => r.documento)).size !== 1) return [];
@@ -242,14 +340,14 @@ function pedidosDe(ext, traza, fuente, items){
 function htmlFicha(b, cat){
   // Sin categoría (modo normal) se ve todo igual. El admin toca un ítem para editarlo.
   const editable = V?.puede?.editar;
-  const item = x => `<li class="${!cat || reelDe(x) === cat ? "" : "otra"}${editable ? " editable" : ""}${chulos.has(x.id) ? " hecho" : ""}" data-item="${esc(x.id)}"><span class="q">${x.cantidad}</span><span class="t">${esc(corto(x.referencia))}
+  const item = x => `<li class="${!cat || reelDe(x) === cat ? "" : "otra"}${editable ? " editable" : ""}" data-item="${esc(x.id)}"><span class="q">${x.cantidad}</span><span class="t">${esc(corto(x.referencia))}
         ${corto(x.referencia) !== x.referencia ? `<small class="modelo">${esc((x.referencia.match(/\(([^)]*)\)/g) || []).map(p => p.slice(1, -1)).join(" · "))}</small>` : ""}
         ${x.nota ? `<small>${esc(x.nota)}</small>` : x.grupo === undefined && x.descripcion !== x.referencia ? `<small>${esc(x.descripcion)}</small>` : ""}
         ${x.propietario?.tipo === "tercero" ? `<span class="chip ter">Lo trae ${esc(x.propietario.nombre || "un tercero")}</span>` : ""}
         ${x.porConfirmar ? `<span class="chip warn">Por confirmar</span>` : ""}${chipsFotos(x)}</span><button class="foto-pieza" data-foto-pieza="${esc(x.id)}" aria-label="Tomar o subir foto">📷</button><button class="ver-pieza" data-detalle="${esc(x.id)}" aria-label="Ver detalle">›</button></li>`;
   const conTitulos = b.secciones.some(s => s.grupo);
   const rider = b.secciones.length
-    ? b.secciones.map(s => `${conTitulos ? `<h4 class="seccion">${esc(s.grupo || "Sin sección")}</h4>` : ""}<ul class="lista">${s.items.map(item).join("")}</ul>`).join("")
+    ? b.secciones.map(s => `${conTitulos ? `<h4 class="seccion">${esc(s.grupo || "Listado")}</h4>` : ""}<ul class="lista">${s.items.map(item).join("")}</ul>`).join("")
     : `<p class="sub">La propuesta no trae nada${cat ? ` de ${esc(cat.toLowerCase())}` : ""} para esta banda. Mira lo que pidió en "Pide vs propuesta".</p>`;
   if (!b.cmp) return `<div class="rider">${rider}</div>`;
   // Sin nada propuesto en esta categoría, la ficha abre directo en la comparación.

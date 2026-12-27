@@ -35,13 +35,21 @@ let tecleo = null;
 $b("buscar").addEventListener("input", e => {
   clearTimeout(tecleo);
   // Sin esperar a que termine de escribir no se redibuja en cada letra.
-  tecleo = setTimeout(() => { destinoPendiente = reels[1] ? "subir" : null; enviar({tipo: "buscar", texto: e.target.value}); if (reels[1]) reels[1].scrollIntoView(); }, 250);
+  tecleo = setTimeout(() => { destinoPendiente = "primera"; enviar({tipo: "buscar", texto: e.target.value}); }, 250);
 });
 $b("buscar").addEventListener("keydown", e => { if (e.key === "Enter") { e.target.blur(); setTimeout(() => reels[1]?.scrollIntoView({behavior: "smooth"}), 300); } });
-$b("filtrar").addEventListener("click", () => { pintarFiltros(); $b("filtros").hidden = false; });
+$b("filtrar").addEventListener("click", () => { pintarFiltros("filtros"); $b("filtros").hidden = false; });
+$b("ajustes")?.addEventListener("click", () => { pintarFiltros("ajustes"); $b("filtros").hidden = false; });
+let hojaModo = "filtros";
 
-function pintarFiltros(){
-  const o = V.opciones, f = V.filtro;
+function pintarFiltros(modo = hojaModo){
+  hojaModo = modo;
+  if (modo === "ajustes") return pintarAjustes();
+  $b("panel-filtros").setAttribute("aria-label", "Filtros");
+  const hoy = hayShow() && filtroHoy() ? new Set(filtroHoy().map(b => b.id)) : null;
+  const catsHoy = hoy ? new Set(datos().items.filter(i => hoy.has(i.artistaId)).flatMap(i => [i.categoria || "Otro", ajustarCategoria(i).categoria])) : null;
+  const o = hoy ? {...V.opciones, bandas: V.opciones.bandas.filter(b => hoy.has(b.id)), categorias: V.opciones.categorias.filter(c => catsHoy.has(c.nombre) || V.filtro.categoria === c.nombre).map(c => ({...c, n: null}))} : V.opciones, f = V.filtro;
+  const visibles = hoy ? bandasDePestana(armarBandas(datos())).reduce((s, b) => s + b.items.length, 0) : V.encontrados;
   const chip = (attr, v, txt, on) => `<button data-${attr}="${esc(v ?? "")}" aria-pressed="${on}">${txt}</button>`;
   $b("panel-filtros").innerHTML = `
     <h4>Filtros</h4>
@@ -50,23 +58,49 @@ function pintarFiltros(){
       <div class="seg" role="group" aria-label="Vista">${chip("modo", "normal", "Normal", V.modo === "normal")}${chip("modo", "festival", "Festival", V.modo === "festival")}</div>
       <p class="nota">Normal: cada banda con su backline como viene en el rider. Festival: varias bandas, un reel por categoría, conteo por día y totales de fondo.</p>` : ""}
     ${o.bandas.length > 1 ? `<p class="et">Banda</p><div class="chips">${chip("banda", "", "Todas", !f.banda)}${o.bandas.map(b => chip("banda", b.id, `${esc(b.nombre)} · ${b.n}`, f.banda === b.id)).join("")}</div>` : ""}
-    ${o.categorias.length ? `<p class="et">Categoría</p><div class="chips">${chip("categoria", "", "Todas", !f.categoria)}${o.categorias.map(c => chip("categoria", c.nombre, `${esc(c.nombre)} · ${c.n}`, f.categoria === c.nombre)).join("")}</div>` : `<p class="nota">Sube un documento para filtrar por banda y categoría.</p>`}
+    ${o.categorias.length ? `<p class="et">Categoría</p><div class="chips">${chip("categoria", "", "Todas", !f.categoria)}${o.categorias.map(c => chip("categoria", c.nombre, c.n == null ? esc(c.nombre) : `${esc(c.nombre)} · ${c.n}`, f.categoria === c.nombre)).join("")}</div>` : `<p class="nota">Sube un documento para filtrar por banda y categoría.</p>`}
+    <div class="botones"><button class="btn" data-cerrar>Ver ${visibles} ${visibles === 1 ? "ítem" : "ítems"}</button>${V.hayFiltro ? '<button class="btn sec" data-limpiar>Quitar filtros</button>' : ""}</div>`;
+}
+function pintarAjustes(){
+  const panel = $b("panel-filtros");
+  panel.setAttribute("aria-label", "Ajustes");
+  const nube = document.querySelector(".nube");
+  panel.innerHTML = `
+    <h4>Ajustes</h4>
+    <p class="et">Tema</p>
+    ${window.Tema ? Tema.html() : ""}
+    ${htmlCambios()}
     <p class="et">Respaldo</p>
-    <p class="nota">Los chulos y las fotos quedan en este celular. Guarda un respaldo y mándalo por WhatsApp o guárdalo en Drive; con «Cargar respaldo» se recupera todo.</p>
+    <p class="nota">${window.Equipo?.hayNube?.() ? "Los chulos, las notas y las fotos ya quedan en la nube del equipo. El respaldo es una copia tuya, aparte" : "Los chulos y las fotos quedan en este celular. Guarda un respaldo y mándalo por WhatsApp o guárdalo en Drive"}; con «Cargar respaldo» se recupera todo.</p>
     <div class="botones"><button class="btn sec" data-respaldo="guardar">💾 Guardar respaldo</button><button class="btn sec" data-respaldo="cargar">📂 Cargar respaldo</button></div>
     ${leer(P + "ultimo-respaldo", "") ? `<p class="nota">Último respaldo: ${esc(cuandoSeSubio(leer(P + "ultimo-respaldo", "")) || "")}.</p>` : `<p class="nota"><b>Todavía no has guardado ningún respaldo.</b></p>`}
     ${leer(P + "papelera", []).length ? `<div class="botones"><button class="btn sec" data-respaldo="papelera">♻️ Recuperar ${leer(P + "papelera", []).length} ${leer(P + "papelera", []).length === 1 ? "foto quitada" : "fotos quitadas"}</button></div>` : ""}
     ${Almacen.claves().filter(k => k.startsWith(P + "notas:")).flatMap(k => leer(k, [])).some(n => n.quitada) ? `<div class="botones"><button class="btn sec" data-respaldo="notas">♻️ Recuperar notas quitadas</button></div>` : ""}
     <div class="botones"><button class="btn sec" data-respaldo="instantanea">🕘 Volver a una copia interna</button></div>
-    <div class="botones"><button class="btn" data-cerrar>Ver ${V.encontrados} ${V.encontrados === 1 ? "ítem" : "ítems"}</button>${V.hayFiltro ? '<button class="btn sec" data-limpiar>Quitar filtros</button>' : ""}</div>`;
+    ${window.versionSinInternet && !window.ESTADO_LOCAL ? `<p class="et">Sin señal</p>
+    <p class="nota">Baja un archivo con todo (bandas, chulos y fotos) para abrir la app sin internet.</p>
+    <div class="botones"><button class="btn sec" data-respaldo="sin-internet">⬇ Versión sin internet</button></div>` : ""}
+    ${nube ? `<p class="nota">Nube: <b>${esc(nube.textContent)}</b>. ${esc(nube.title || "")}</p>` : ""}
+    <div class="botones"><button class="btn" data-cerrar>Listo</button></div>`;
+}
+// Lo que se le cambió a mano a la lista: qué decía, qué dice y, a quien puede, deshacerlo.
+function htmlCambios(){
+  const l = cambiosHechos(); if (!l.length) return "";
+  const banda = Object.fromEntries(datosCompletos().artistas.map(a => [a.id, a.nombre]));
+  return `<p class="et">Cambios a la lista · ${l.length}</p>${l.map(({x, antes, quitada}) => `
+    <div class="falta-fila"><span>${esc(banda[x.artistaId] || "")}: ${quitada ? `<s>${esc(textoPieza(x))}</s> quitada` : `<b>${esc(textoPieza(x))}</b> (antes ${esc(textoPieza(antes))})`}</span>
+      ${puedeEditarPieza(x) ? `<button data-deshacer="${esc(x.id)}">Deshacer</button>` : ""}</div>`).join("")}`;
 }
 $b("filtros").addEventListener("click", e => {
   const t = e.target.closest("button");
   if (!t) { if (e.target === e.currentTarget) e.currentTarget.hidden = true; return; }
+  if (t.dataset.deshacer) { if (deshacerCambio(t.dataset.deshacer)) { aviso("Quedó como dice la lista"); pintarAjustes(); } return; }
+  if (t.dataset.tema) { Tema.poner(t.dataset.tema); return pintarAjustes(); }
+  if (t.dataset.respaldo === "sin-internet") { e.currentTarget.hidden = true; return window.versionSinInternet?.(); }
   if (t.dataset.respaldo === "guardar") return guardarRespaldo();
   if (t.dataset.respaldo === "cargar") return $b("respaldo-archivo").click();
   if (t.dataset.respaldo === "papelera") {
-    for (const {foto, banda} of leer(P + "papelera", [])) enviar({tipo: "foto", banda, foto});
+    enviarVarios(leer(P + "papelera", []).map(({foto, banda}) => ({tipo: "foto", banda, foto})));
     escribir(P + "papelera", []); huboCambio();
     e.currentTarget.hidden = true; return aviso("Fotos recuperadas");
   }

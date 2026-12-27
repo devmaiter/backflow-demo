@@ -1,8 +1,5 @@
 /* ── Reel 0: subir un documento ── */
 const subida = {estado: "inicio", archivos: [], resultado: null, error: ""};
-/* Subir un documento, explicado como un reel (para quien no sabe de programación: que sea
-   como un juego que le explique). Tres escenas que se repiten: el rider entra, la app lo lee y
-   sale el backline como en la planilla. Leyendo un archivo de verdad se queda en la segunda. */
 const ESCENAS = ["Sube el rider de la banda", "La app lo lee por ti", "Y te sale el backline, listo para revisar"];
 function htmlTutorial(leyendo){
   const filas = [["1", "Bombo 22”"], ["1", "Redoblante 14”"], ["2", "Tom 10” · 12”"], ["4", "Bases de platillo"], ["1", "Ampeg SVT + 8x10"]];
@@ -16,36 +13,11 @@ function htmlTutorial(leyendo){
       </div>
       ${leyendo ? "" : `<div class="tuto-textos" aria-live="off">${ESCENAS.map((t, k) => `<p class="t${k + 1}"><b>${k + 1}</b>${t}</p>`).join("")}</div>`}`;
 }
-/* La entrada: el texto se escribe solo, letra por letra, para que se lea; después
-   se borra y quedan solo los dos botones, sin texto fijo. El escáner es la espera mientras se lee el
-   documento, y el holograma presenta lo que se encontró. Tocar la pantalla salta la escritura. */
 const ICONO_RIDER = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2.5H6.5a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V8z"/><path d="M14 2.5V8h5.5"/><path d="M12 18v-6.5"/><path d="m9 14 3-3 3 3"/></svg>`;
 const ICONO_CAMARA = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4.5h-5L7.5 7H4.5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h15a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3.5"/></svg>`;
-/* El mensaje de bienvenida (que a cualquier persona del equipo le guste leerlo).
-   Saluda según la hora, como un compañero; reconoce el oficio (el que monta sabe, la app solo le
-   quita leer el rider renglón por renglón); dice el beneficio concreto; y el cierre cambia en cada
-   visita para que no se vuelva paisaje. Al admin le habla del evento que organiza. */
-const CIERRES = [
-  "Súbelo y en segundos tienes el backline listo para montar.",
-  "Menos tiempo leyendo PDF, más tiempo en la tarima.",
-  "Rider en mano, backline en segundos.",
-  "Tú pones el oficio. Nosotros leemos la letra pequeña.",
-  "Llega a la prueba de sonido sabiendo qué va en cada lugar.",
-];
-function frasesBienvenida(){
-  const h = new Date().getHours();
-  const saludo = h < 12 ? "Buen día, equipo." : h < 19 ? "Buenas tardes, equipo." : "Buenas noches, equipo.";
-  const evento = leer(P + "evento", "");
-  const admin = V?.perfil === "admin";
-  const medio = evento ? `Hoy toca ${evento}.` : admin ? "Tú organizas el evento; nosotros leemos los riders." : "Sube el rider de la banda; nosotros lo leemos por ti.";
-  const visitas = leer(P + "visitas", 0);
-  escribir(P + "visitas", visitas + 1);
-  return [saludo, medio, CIERRES[visitas % CIERRES.length]];
-}
 function htmlIntro(){
   return `
-      <div class="intro" data-fase="1">
-        <p class="intro-escribe" aria-live="polite"><span class="txt"></span><span class="cursor" aria-hidden="true"></span></p>
+      <div class="intro">
         <div class="intro-final">
           <div class="acciones-subir">
             <button class="accion-subir principal" data-acc="elegir">${ICONO_RIDER}<span>Subir rider</span><small>PDF, Excel o correo</small></button>
@@ -53,30 +25,6 @@ function htmlIntro(){
           </div>
         </div>
       </div>`;
-}
-let introTimers = [], introHecha = false;
-function correrIntro(){
-  const el = document.querySelector("#subir .intro");
-  if (!el || el.dataset.corriendo) return;
-  el.dataset.corriendo = "1";
-  introTimers.forEach(clearTimeout); introTimers = [];
-  const txt = el.querySelector(".txt");
-  const final = () => { introTimers.forEach(clearTimeout); el.dataset.fase = "3"; };
-  // Se escribe una vez por visita: si la pantalla se vuelve a dibujar (filtros, perfil), queda en el final.
-  if (QUIETO || introHecha) return final();
-  introHecha = true;
-  // Escribe cada frase letra por letra, la deja leer y la borra.
-  let t = 400;
-  for (const frase of frasesBienvenida()) {
-    for (let i = 1; i <= frase.length; i++) { const k = i; introTimers.push(setTimeout(() => { txt.textContent = frase.slice(0, k); }, t)); t += 38; }
-    t += 900 + frase.length * 18;
-    introTimers.push(setTimeout(() => { el.dataset.fase = "2"; }, t));
-    t += 450;
-    introTimers.push(setTimeout(() => { txt.textContent = ""; el.dataset.fase = "1"; }, t));
-    t += 250;
-  }
-  introTimers.push(setTimeout(final, t));
-  el.addEventListener("click", e => { if (el.dataset.fase !== "3" && !e.target.closest("button")) final(); });
 }
 function htmlSubir(){
   const s = subida;
@@ -125,12 +73,12 @@ function htmlReel(c, i, total){
       <p class="sub"><span class="hora">${esc(b.dia)}${b.show ? " · " + esc(b.show.inicio) : ""}</span> · ${b.items.reduce((s,x)=>s+x.cantidad,0)} piezas</p>
       ${b.plot ? `<img class="plot" src="${esc(b.plot)}" alt="Stage plot de ${esc(b.nombre)}" loading="lazy">` : ""}
       ${htmlFicha(b, c.cat)}
-    </section>`).join("");
+    </section>`).join(CORTE);
   return `
   <article class="reel" id="${c.id}" style="--h:${HUE[sinNum(c.cat)] ?? 20}" data-n="${n}" aria-label="${esc(c.cat)}">
     <div class="prog">${"<i></i>".repeat(n)}</div>
     <div class="cab"><b>${esc(c.cat)}</b><span class="n">${i+1}/${total}</span></div>
-    <div class="slides">
+    <div class="slides">${CORTE}
       <section class="slide portada">
         <div class="holo" data-cat="${esc(c.holo)}"><div class="emoji" aria-hidden="true">${EMOJI[sinNum(c.cat)] || "📦"}</div></div>
         ${htmlOrigen()}
@@ -141,11 +89,10 @@ function htmlReel(c, i, total){
         <button class="ver-totales" aria-expanded="false">Totales de fondo ›</button>
         <div class="totales" hidden>
           <button class="cerrar">Cerrar ✕</button>
-          <p class="sub">Por referencia, todas las bandas: se suma dentro del día y se toma el máximo entre días. ${c.aTener} piezas.</p>
+          <p class="sub">${showSitio.bandas.some(b => b.stage) ? "Lo que hay que tener: por stage, lo máximo que pide una banda en los cinco días (el equipo se queda en el stage); se suman Stage A y Stage B, igual que el consolidado." : "Por referencia, todas las bandas: se suma dentro del día y se toma el máximo entre días."} ${c.aTener} piezas.</p>
           <ul class="lista">${resumen}</ul>
         </div>
-      </section>
-      ${bandas}
+      </section>${CORTE}${bandas}${c.bandas.length ? CORTE : ""}
     </div>
     <button class="pasar ant" aria-label="Anterior" disabled>‹</button>
     <button class="pasar sig" aria-label="Siguiente">›</button>

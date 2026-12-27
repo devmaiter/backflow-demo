@@ -1,5 +1,6 @@
 {
-  "titulo": "Festival de ejemplo",
+  "prueba": true,
+  "titulo": "Festival de ejemplo (datos de prueba)",
   "doc": "festival-demo",
   "listas": ["listas/los-rayos.txt", "listas/luna-roja.txt", "listas/marea-alta.txt"]
 }

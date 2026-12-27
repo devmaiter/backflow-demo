@@ -23,6 +23,8 @@ Se usó en eventos reales: 2 festivales, unas 15 bandas y 168 equipos.
 - `lab-reels/`: la app. El código está en `src/`, y `armar.py` lo junta en `app.js`.
 - `lab-reels/listas/`: las listas de un evento, en texto. Aquí solo hay ejemplos.
 - `hoy/evento.json`: el evento que abre la app cuando se entra sin link.
+- `sincronizar.py`: trae la última versión de la app desde el repositorio de trabajo (`python sincronizar.py`)
+  y se detiene si encuentra un nombre, un contacto o una clave de verdad. Solo lo puede correr quien tenga ese repositorio.
 - `lector/`: el lector de PDF, fotos (OCR) y Excel. Corre en el navegador con sus propios
   archivos; el rider no sale del celular.
 - `reconocimiento-3d/vendor/`: Three.js, para los hologramas 3D de cada equipo.

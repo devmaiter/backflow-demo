@@ -1,24 +1,28 @@
-/* ── Respaldo ("no perder los estados"): un archivo con todo lo de la app en este celular:
-   documentos, chulos, fotos (las imágenes también), cronograma. Se comparte por WhatsApp/Drive o se descarga. ── */
-const blobADataURL = b => new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(b); });
+const blobADataURL = b => new Promise((ok, mal) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => mal(r.error); r.readAsDataURL(b); });
 /* Sumar un estado guardado al de ahora sin perder nada: los chulos, los "no hace falta" y la papelera se
-   unen; las fotos de cada pieza o banda se unen; lo que no estaba se agrega; un documento abierto se queda. */
+   unen; las fotos de cada pieza o banda se unen; lo que no estaba se agrega; un documento abierto se queda.
+   Solo entran claves de la app (las de PREFIJOS) con texto; lo demás del archivo se ignora.
+   Devuelve cuántos datos no se pudieron guardar (0 = todo entró). */
 function sumarEstado(otro){
   const unir = (a, b) => [...new Map([...a, ...b].map(x => [JSON.stringify(x), x])).values()];
-  for (const [k, v] of Object.entries(otro)) {
+  let fallos = 0;
+  const poner = (k, t) => { if (!Almacen.ponerCrudo(k, t)) fallos++; };
+  for (const [k, v] of Object.entries(otro || {})) {
+    if (!PREFIJOS.test(k) || typeof v !== "string") continue;
     const actual = Almacen.crudo(k);
     try {
-      if (actual === null) { Almacen.ponerCrudo(k, v); continue; }
+      if (actual === null) { poner(k, v); continue; }
       const A = JSON.parse(actual), B = JSON.parse(v);
-      if (Array.isArray(A) && Array.isArray(B)) { Almacen.ponerCrudo(k, JSON.stringify(unir(A, B))); continue; }
+      if (Array.isArray(A) && Array.isArray(B)) { poner(k, JSON.stringify(unir(A, B))); continue; }
       if (k === P + "tablero" && A && B) {
         const fotos = {...(B.fotos || {})};
         for (const [c, fs] of Object.entries(A.fotos || {})) fotos[c] = unir(fotos[c] || [], fs);
-        Almacen.ponerCrudo(k, JSON.stringify({...B, ...A, pruebas: A.pruebas || B.pruebas, evento: A.evento || B.evento, fotos}));
+        poner(k, JSON.stringify({...B, ...A, pruebas: A.pruebas || B.pruebas, evento: A.evento || B.evento, fotos}));
       }
       // Cualquier otro valor que ya existe se deja como está (lo de ahora manda).
     } catch {}
   }
+  return fallos;
 }
 /* Copia interna automática (en este celular): una al día y antes de cualquier cosa que reemplace algo
    (borrar el documento, subir otro, cargar un respaldo). Se guardan las 5 últimas. */
@@ -56,22 +60,17 @@ $b("filtros").addEventListener("click", async e => {
   try {
     const blob = await idb("readonly", st => st.get(k)); const r = JSON.parse(await blob.text());
     await instantanea("antes de volver a una copia");
-    sumarEstado(r.ls || {});
-    aviso("Copia sumada. Volviendo a abrir…"); setTimeout(() => location.replace(location.pathname), 800);
+    const faltan = sumarEstado(r.ls || {});
+    aviso(faltan ? `⚠ Copia sumada a medias: ${faltan} ${faltan === 1 ? "dato no entró" : "datos no entraron"}. Volviendo a abrir…` : "Copia sumada. Volviendo a abrir…", faltan ? 4000 : 1800);
+    setTimeout(() => location.replace(location.pathname), faltan ? 4000 : 800);
   } catch { aviso("No se pudo abrir esa copia"); }
 }, true);
-/* El evento de hoy (hoy/evento.json, se lee sin caché): si la app abre con otro documento (un acceso guardado a
-   lab-reels/, o el celular guardó el link viejo), abre el de hoy si lo anterior vino de un link del sitio; si lo
-   subió alguien a mano, arriba sale «Evento de hoy · Abrir» («×» lo esconde para ese evento). Nada se borra. */
 async function avisarEventoNuevo(){
   if (MARCA) return;
   let e; try { const r = await fetch(ENTORNO.rutas.hoy + "evento.json?t=" + Date.now(), {cache: "no-store"}); if (!r.ok) return; e = await r.json(); } catch { return; }
   if (!Array.isArray(e?.listas) || !e.listas.length || !/^[\w.-]{1,60}$/.test(e.doc || "")) return;
   if (!e.listas.every(r => /^listas\/[\w.-]+\.(txt|pdf|xlsx|csv)$/.test(r))) return;
   if (V?.doc?.nombre === e.doc) return;
-  // Si lo abierto vino de un link del sitio (un evento anterior, otra lista) o no hay nada abierto, la app abre el de
-  // hoy sola (se abría la app y salía el evento anterior). Lo anterior no se borra: queda en su link
-  // (hoy/22-oct/…) con sus chulos, fotos y notas. Lo que se subió a mano no se cambia: solo sale el aviso.
   const delSitio = !V?.doc || leer(P + "docs-de-lista", []).includes(V.doc.nombre) || /^(salida|listado)-\d{4}-\d{2}-\d{2}$/.test(V.doc.nombre);
   const ir = `?lista=${e.listas.map(encodeURIComponent).join(",")}&doc=${encodeURIComponent(e.doc)}`;
   if (delSitio) { location.replace(ir); return; }
@@ -94,39 +93,51 @@ function pintarPendiente(){
   if (!el) { el = Object.assign(document.createElement("button"), {id: "pendiente", className: "pendiente"}); el.addEventListener("click", guardarRespaldo); document.body.append(el); }
   el.textContent = primero ? "💾 Guarda tu primer respaldo" : `💾 ${n} ${n === 1 ? "cambio" : "cambios"} sin respaldo · Guardar`;
 }
+let respaldando = false;
 async function guardarRespaldo(){
-  aviso("Armando el respaldo…");
-  const ls = {};
-  for (const k of Almacen.claves()) if (PREFIJOS.test(k)) ls[k] = Almacen.crudo(k);
-  const fotos = {};
+  if (respaldando) return; respaldando = true;
   try {
-    for (const [k, v] of await Almacen.listarArchivos(ENTORNO.bases.fotos)) if (!String(k).startsWith("instantanea-")) fotos[k] = await blobADataURL(v);
-  } catch {}
-  const hoy = new Date(), f = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, "0")}-${String(hoy.getDate()).padStart(2, "0")}-${String(hoy.getHours()).padStart(2, "0")}${String(hoy.getMinutes()).padStart(2, "0")}`;
-  const archivo = new File([JSON.stringify({formato: "respaldo-lab-reels/1", cuando: hoy.toISOString(), localStorage: ls, fotos})], `respaldo-reels-${f}.json`, {type: "application/json"});
-  const n = Object.keys(fotos).length;
-  const listo = () => { escribir(P + "cambios", 0); escribir(P + "ultimo-respaldo", new Date().toISOString()); pintarPendiente(); };
-  try {
-    if (navigator.canShare?.({files: [archivo]})) { await navigator.share({files: [archivo], title: "Respaldo de los reels"}); listo(); return aviso(`Respaldo listo: ${n} ${n === 1 ? "foto" : "fotos"} y los chulos`); }
-  } catch (err) { if (err?.name === "AbortError") return; }
-  listo();
-  const a = Object.assign(document.createElement("a"), {href: URL.createObjectURL(archivo), download: archivo.name});
-  document.body.append(a); a.click(); a.remove();
-  aviso(`Respaldo descargado: ${n} ${n === 1 ? "foto" : "fotos"} y los chulos`);
+    aviso("Armando el respaldo…");
+    const ls = {}, hoy = new Date(), dos = n => String(n).padStart(2, "0");
+    for (const k of Almacen.claves()) if (PREFIJOS.test(k)) ls[k] = Almacen.crudo(k);
+    // Por partes: con muchas fotos, armarlo en un solo texto se comía la memoria del celular.
+    const partes = [`{"formato":"respaldo-lab-reels/1","cuando":${JSON.stringify(hoy.toISOString())},"localStorage":${JSON.stringify(ls)},"fotos":{`];
+    // Lo que no se pueda leer (todo, o una foto dañada) se dice, y el respaldo no cuenta como completo.
+    let n = 0, sinLeer = 0;
+    const archivos = await Almacen.listarArchivos(ENTORNO.bases.fotos).catch(() => null);
+    for (const [k, v] of archivos || []) {
+      if (!(v instanceof Blob) || /^(instantanea-|sitio:listas\/)/.test(String(k))) continue;
+      let url; try { url = await blobADataURL(v); } catch { sinLeer++; continue; }
+      partes.push(new Blob([(n++ ? "," : "") + JSON.stringify(String(k)) + ":" + JSON.stringify(url)]));
+    }
+    partes.push("}}");
+    const f = `${hoy.getFullYear()}-${dos(hoy.getMonth() + 1)}-${dos(hoy.getDate())}-${dos(hoy.getHours())}${dos(hoy.getMinutes())}`;
+    const r = await GuardarArchivo(new File(partes, `respaldo-reels-${f}.json`, {type: "application/json"}), {titulo: "Respaldo de los reels", compartir: true});
+    if (!r.listo) return r.motivo && aviso(r.motivo, 6000);
+    if (!archivos || sinLeer) return aviso(`⚠ Respaldo ${r.como} ${archivos ? `sin ${sinLeer} ${sinLeer === 1 ? "foto" : "fotos"}` : "SIN fotos"}: no se pudieron leer. Los cambios siguen pendientes`, 6000);
+    escribir(P + "cambios", 0); escribir(P + "ultimo-respaldo", new Date().toISOString()); pintarPendiente();
+    aviso(`Respaldo ${r.como}: ${n} ${n === 1 ? "foto" : "fotos"} y los chulos`, 3000);
+    if (!$b("filtros").hidden && hojaModo === "ajustes") pintarAjustes();
+  } finally { respaldando = false; }
 }
 $b("respaldo-archivo").addEventListener("change", async e => {
   const f = e.target.files[0]; e.target.value = ""; if (!f) return;
   let r; try { r = JSON.parse(await f.text()); } catch { return aviso("Ese archivo no es un respaldo"); }
   if (r?.formato !== "respaldo-lab-reels/1") return aviso("Ese archivo no es un respaldo de los reels");
   // Las fotos se suman (no se borra ninguna); lo guardado en el celular se reemplaza por lo del respaldo.
+  // Solo entra lo que viene DENTRO del archivo (fotos, videos y audios), nunca direcciones de afuera.
+  let malas = 0;
   for (const [k, url] of Object.entries(r.fotos || {})) {
-    try { const blob = await (await fetch(url)).blob(); await idb("readwrite", st => st.put(blob, k)); } catch {}
+    if (typeof url !== "string" || !/^data:(image\/|video\/|audio\/|application\/octet-stream)/.test(url) || /^(instantanea-|sitio:)/.test(k)) { malas++; continue; }
+    try { const blob = await (await fetch(url)).blob(); await idb("readwrite", st => st.put(blob, k)); } catch { malas++; }
   }
   await instantanea("antes de cargar un respaldo");
-  sumarEstado(r.localStorage || {});
-  escribir(P + "cambios", 0); escribir(P + "ultimo-respaldo", new Date().toISOString());
-  aviso("Respaldo cargado (sumado a lo que había). Volviendo a abrir…");
-  setTimeout(() => location.replace(location.pathname), 800);
+  const propios = leer(P + "cambios", 0);   // lo de este celular que todavía no está en ningún respaldo sigue pendiente
+  const datosFuera = sumarEstado(r.localStorage || {}), completo = !malas && !datosFuera;
+  if (completo) { escribir(P + "cambios", propios); if (!propios) escribir(P + "ultimo-respaldo", new Date().toISOString()); }
+  const falto = [malas && `${malas} ${malas === 1 ? "foto no entró" : "fotos no entraron"}`, datosFuera && `${datosFuera} ${datosFuera === 1 ? "dato no entró" : "datos no entraron"}`].filter(Boolean).join(" y ");
+  aviso(completo ? "Respaldo cargado (sumado a lo que había). Volviendo a abrir…" : `⚠ Respaldo cargado a medias: ${falto}. Volviendo a abrir…`, completo ? 1800 : 4000);
+  setTimeout(() => location.replace(location.pathname), completo ? 800 : 4000);
 });
 // Que el navegador no borre los datos de la app (fotos y chulos) cuando le falte espacio.
 navigator.storage?.persist?.().catch(() => {});
