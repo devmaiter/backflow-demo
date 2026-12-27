@@ -70,12 +70,16 @@ CAMBIOS = {
     "src/00-base.js": [(r"const MUESTRA = [^\n]*\n", ""), (r"const DEMO = [^\n]*\n", "")],
     # Un proveedor con sigla corta queda en mayúsculas, sin nombrar a ninguno.
     "src/01-estado-elm.js": [(r"/\^\([^)]*\)\$/i\.test\(p\) \? p\.toUpperCase\(\)", "/^[A-Z]{2,4}$/.test(p) ? p")],
+    # La demo no tiene la nube del equipo: lo que se sube queda solo en el celular, y así se dice.
     "src/03-modo-normal.js": [
+        (r"Lo que suban aquí lo ve todo el equipo\.", "Lo que suban aquí queda en este celular."),
         (r"(/LEADER\|GUEST\|CORO)\|\w+/", r"\1/"),
         # Con una búsqueda o un filtro la vista trae solo lo encontrado: lo demás que sí pidió la banda saldría como si faltara.
         (r"(function faltantes\(items\)\{\n)", r"\1  if (V?.hayFiltro) return [];\n")],
     "src/04-agregados.js": [(r"  // b\) [^\n]*\n  if \(MARCA\) \{\n[\s\S]*?\n  \}\n  // c\) ", "  // b) ")],
-    "src/06-notas-y-fotos-de-piezas.js": [(r"V\.puede\.planilla && b\.items\.length", "V.puede.planilla && ENTORNO.rutas.planilla && b.items.length")],
+    "src/06-notas-y-fotos-de-piezas.js": [
+        (r"Queda con fecha y hora y lo ve todo el equipo\.", "Queda con fecha y hora en este celular."),
+        (r"V\.puede\.planilla && b\.items\.length", "V.puede.planilla && ENTORNO.rutas.planilla && b.items.length")],
     "src/07-feed.js": [
         (r'  if \(acc === "muestra"\)[^\n]*\n', ""),
         (r'\(V\?\.puede\?\.planilla \? (`<a class="\$\{cls\} enlace" href=")\.\./cronograma/', r"(V?.puede?.planilla && ENTORNO.rutas.cronograma ? \1${ENTORNO.rutas.cronograma}")],

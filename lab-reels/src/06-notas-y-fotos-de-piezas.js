@@ -19,7 +19,7 @@ function htmlHistoriaNotas(titulo, items){
   return `
       <section class="slide banda historia-notas" data-seccion="${esc(sec)}">
         <h3>Notas</h3>
-        <p class="ayuda-fotos"><b>Lo de última hora</b> de ${esc(titulo)}: ${audio ? "escribe, graba un audio o toma una foto" : "escribe o toma una foto"}. Queda con fecha y hora y lo ve todo el equipo.</p>
+        <p class="ayuda-fotos"><b>Lo de última hora</b> de ${esc(titulo)}: ${audio ? "escribe, graba un audio o toma una foto" : "escribe o toma una foto"}. Queda con fecha y hora en este celular.</p>
         <div class="nota-nueva">
           <textarea data-nota-texto="${esc(sec)}" rows="3" placeholder="Ej.: el bajista pidió otra base"></textarea>
           ${b.audio || b.foto ? `<div class="nota-adjuntos">${b.audio ? `<span class="adj">🎙 Audio ${b.dur ? `(${b.dur} s)` : ""} listo</span>` : ""}${b.foto ? `<span class="adj">📷 Foto lista</span>` : ""}</div>` : ""}
