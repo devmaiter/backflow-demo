@@ -73,9 +73,7 @@ CAMBIOS = {
     # La demo no tiene la nube del equipo: lo que se sube queda solo en el celular, y así se dice.
     "src/03-modo-normal.js": [
         (r"Lo que suban aquí lo ve todo el equipo\.", "Lo que suban aquí queda en este celular."),
-        (r"(/LEADER\|GUEST\|CORO)\|\w+/", r"\1/"),
-        # Con una búsqueda o un filtro la vista trae solo lo encontrado: lo demás que sí pidió la banda saldría como si faltara.
-        (r"(function faltantes\(items\)\{\n)", r"\1  if (V?.hayFiltro) return [];\n")],
+        (r"(/LEADER\|GUEST\|CORO)\|\w+/", r"\1/")],
     "src/04-agregados.js": [(r"  // b\) [^\n]*\n  if \(MARCA\) \{\n[\s\S]*?\n  \}\n  // c\) ", "  // b) ")],
     "src/06-notas-y-fotos-de-piezas.js": [
         (r"Queda con fecha y hora y lo ve todo el equipo\.", "Queda con fecha y hora en este celular."),
