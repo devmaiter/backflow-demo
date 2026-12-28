@@ -270,7 +270,7 @@ const { REELES, GRUPOS, POR_CATEGORIA, DE_QUIEN, reelDe, HARDWARE, LLEVA, ELECTR
 /** Lo que le falta a una sección, con lo de este documento: una lista «tal cual» no se avisa, y lo descartado con
  *  «No hace falta» tampoco. */
 function faltantes(items){
-  if (V?.hayFiltro) return [];
+  if (V?.filtro?.texto || V?.filtro?.categoria) return [];
   const talCual = !!V?.doc && leer(P + "tal-cual", []).includes(V.doc.nombre);
   return ReglasBackline.faltantesDe(items, {talCual, descartadas: new Set(leer(claveNoFalta(), []))});
 }
