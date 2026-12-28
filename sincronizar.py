@@ -235,6 +235,12 @@ def lineas_con_nombre(t, reales):
     return sorted({t.count("\n", 0, m.start()) + 1 for j, r in reales if j in junto for m in r.finditer(t)})
 
 
+def nombres_de_mas(t, antes, reales):
+    """Si un texto trae algún nombre real más veces que como estaba antes."""
+    t, antes = plano(t), plano(antes)
+    return any(len(r.findall(t)) > len(r.findall(antes)) for _, r in reales)
+
+
 def publicado(ruta):
     r = subprocess.run(["git", "-C", str(AQUI), "show", f"origin/main:{ruta}"], capture_output=True)
     return r.stdout.replace(b"\r\n", b"\n") if not r.returncode else None
@@ -294,8 +300,9 @@ def revisar(nuevo, reales, aceptar):
         # Solo se dice dónde: el nombre no se escribe ni en la pantalla.
         con_nombre = [f"{ruta}:{k}: nombre real" for k in lineas_con_nombre(t, reales)]
         if ruta in LECTOR + [THREE]:
-            # Una librería igual a la que la demo ya tenía publicada solo se avisa; si cambió, se detiene.
-            if con_nombre and publicado(ruta) == b.replace(b"\r\n", b"\n"): print("OJO, ya estaba publicado: " + ", ".join(con_nombre))
+            # Una librería trae palabras comunes que coinciden con un nombre: si ya estaban publicadas, solo se avisa.
+            # Si cambió y trae un nombre nuevo, o uno más veces que antes, se detiene.
+            if con_nombre and not nombres_de_mas(t, (publicado(ruta) or b"").decode("utf-8"), reales): print("OJO, ya estaba publicado: " + ", ".join(con_nombre))
             else: mal += con_nombre
             continue
         mal += con_nombre
