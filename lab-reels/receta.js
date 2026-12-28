@@ -14,7 +14,7 @@ function texto(it) {
 /* "4 bases de platillo" con cantidad 1: el número del texto manda. */
 function cuantos(it, t) {
   const q = Math.max(1, Math.round(+it.cantidad || 1));
-  const m = t.match(/^\s*(\d{1,2})\s+(x\s+)?(?=[a-z])/);   // "8x10 cabina" no son 8
+  const m = t.match(/^\s*(\d{1,2})\s+(x\s+)?(?!x\s*\d)(?=[a-z])/);   // "8x10 cabina" no son 8
   return q === 1 && m && +m[1] > 1 && +m[1] < 30 ? +m[1] : q;
 }
 
@@ -69,7 +69,7 @@ function bateriaDe(items) {
       continue;
     }
     if (tipoPlatillo(t) && it.categoria !== "Batería" || /x ?-?hat/.test(t)) { r.platillos.push(...platillos(t, q)); continue; }
-    if (/(\bkick\b|bombo|\bbd\b|\bkd\b|bass drum)/.test(t)) { for (let i = 0; i < cuenta; i++) r.bombos.push(tam(i)); continue; }
+    if (/(\bkick\b|bombo|\bbd\b|\bkd\b|bass drum)/.test(t)) { for (let i = 0; i < q; i++) r.bombos.push(22); continue; } // siempre igual: la medida solo cambia los toms
     if (/(snare|redoblante|tarola|\bcaja\b)/.test(t)) {
       // "SNARE / REDOBLANTE: Ludwig 14”" después de "Sizes … Snare 14”" es el mismo redoblante, con su marca.
       const mismo = /^[^:]*(snare|redoblante)[^:]*:/.test(t) && r.redoblantes.includes(tam(0));
