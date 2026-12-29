@@ -609,6 +609,7 @@ pieza
 piezas
 pintado
 pipe
+piso
 pista
 pixel
 planilla
@@ -846,6 +847,7 @@ todos
 tok
 tom
 tomar
+toms
 top
 toque
 torus

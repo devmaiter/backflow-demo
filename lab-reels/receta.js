@@ -24,12 +24,23 @@ function medidas(t) {
   let m = [...s.matchAll(/(\d{1,2}(?:[.,]5)?)\s*(?:"|in\b|pulg)/g)].map(x => parseFloat(x[1].replace(",", ".")));
   // Sin comillas, "12x9" es diámetro por profundidad: vale el mayor. "2 x 12" son dos de 12, no una medida.
   const solo = s.replace(/^\s*\d{1,2}\s+(?!x\s*\d)(?=[a-z])/, "")
-    .replace(/(\d+(?:[.,]\d+)?)\s*x\s*(\d+(?:\.\d+|,\d(?!\d|\s*x))?)/g, (par, a, b) => {
+    .replace(/(\d+(?:\.\d+|,\d(?!\d))?)\s*x\s*(\d+(?:\.\d+|,\d(?!\d|\s*x))?)/g, (par, a, b) => {
       const [x, y] = [a, b].map(n => parseFloat(n.replace(",", ".")));
       return x < 6 ? par : `${Math.max(x, y)}`;
     });
   if (!m.length) m = [...solo.matchAll(/\b(\d{1,2})\b(?!\s*(x|ch|piezas|lugs?|tornillos?|torres|capas|ply))/g)].map(x => +x[1]).filter(n => n >= 6 && n <= 28);
   return m.filter(n => n >= 6 && n <= 28);
+}
+
+const PISO = /(floor|piso|de pie|surdo|legs|patas)/;
+/* "Toms 10x8 y 12x9, piso 16x16": cuáles medidas son de piso. La palabra vale desde donde aparece hasta que diga "tom" otra vez. */
+function dePiso(t, med) {
+  let piso = false;
+  const l = t.split(/,(?!\d)|;|\+|\/|\sy\s|\sand\s|(?=\b(?:floor|piso|surdo|legs|patas)\b)/).flatMap((p, i) => {
+    piso = PISO.test(p) || (piso && !/\b(toms?|rack|aereos?)\b/.test(p));
+    return medidas(i ? `- ${p}` : p).map(() => piso);
+  });
+  return l.length === med.length ? l : med.map(() => true);
 }
 
 const BASE = /\b(stands?|bases?|soportes?|pie|atril|maquina)\b/;
@@ -83,9 +94,10 @@ function bateriaDe(items) {
       continue;
     }
     if (/\btoms?\b|tom-?tom/.test(t)) {
-      const piso = /(floor|piso|de pie|surdo|legs|patas)/.test(t), aereo = /(rack|aereo|montado)/.test(t);
+      const pisos = PISO.test(t) ? dePiso(t, med) : [], aereo = /(rack|aereo|montado)/.test(t);
       for (let i = 0; i < cuenta; i++) {
         const p = tam(i);
+        const piso = pisos[i] ?? pisos[0] ?? PISO.test(t);
         (piso || (!aereo && p >= 14) ? r.pisos : r.toms).push(p);
       }
       continue;
