@@ -22,7 +22,13 @@ function cuantos(it, t) {
 function medidas(t) {
   const s = t.replace(/[”″“]|''/g, '"').replace(/x\s*\d+(?:[.,]\d+)?\s*"/g, "");
   let m = [...s.matchAll(/(\d{1,2}(?:[.,]5)?)\s*(?:"|in\b|pulg)/g)].map(x => parseFloat(x[1].replace(",", ".")));
-  if (!m.length) m = [...s.replace(/^\s*\d{1,2}\s+(?=[a-z])/, "").matchAll(/\b(\d{1,2})\b(?!\s*(x|ch|piezas))/g)].map(x => +x[1]).filter(n => n >= 6 && n <= 28);
+  // Sin comillas, "12x9" es diámetro por profundidad: vale el mayor. "2 x 12" son dos de 12, no una medida.
+  const solo = s.replace(/^\s*\d{1,2}\s+(?!x\s*\d)(?=[a-z])/, "")
+    .replace(/(?<![\d.,\/])(\d{1,2}(?:[.,]\d+)?)\s*x\s*(\d{1,2}(?:[.,]\d+)?)(?!\d)/g, (par, a, b) => {
+      const [x, y] = [a, b].map(n => parseFloat(n.replace(",", ".")));
+      return x < 6 ? par : `${Math.max(x, y)}`;
+    });
+  if (!m.length) m = [...solo.matchAll(/\b(\d{1,2})\b(?!\s*(x|ch|piezas))/g)].map(x => +x[1]).filter(n => n >= 6 && n <= 28);
   return m.filter(n => n >= 6 && n <= 28);
 }
 
