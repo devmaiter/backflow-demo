@@ -171,6 +171,7 @@ cmd
 code
 collector
 color
+comillas
 common
 como
 comparacion
@@ -583,6 +584,7 @@ paginas
 pair
 pairs
 papel
+par
 para
 params
 parent
@@ -609,6 +611,7 @@ pieza
 piezas
 pintado
 pipe
+piso
 pista
 pixel
 planilla
@@ -846,6 +849,7 @@ todos
 tok
 tom
 tomar
+toms
 top
 toque
 torus

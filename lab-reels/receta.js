@@ -18,12 +18,42 @@ function cuantos(it, t) {
   return q === 1 && m && +m[1] > 1 && +m[1] < 30 ? +m[1] : q;
 }
 
+/* Sin comillas, "12x9" es diámetro por profundidad: vale el mayor. "2 x 12" son dos de 12, no una medida.
+   En un tramo con un par, los demás números son otra cosa ("8 lugs", "serie 10"), salvo que solo haya números. */
+const SEPARA = /,|;|\+|\/|\sy\s|\sand\s/;
+const PAR = /(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)/g;
+function sinComillas(s) {
+  const limpio = s.replace(/^\s*\d{1,2}\s+(?!x\s*\d)(?=[a-z])/, "")
+    .replace(/(\d),(5|25|75)\b(?!\s*x)/g, "$1.$2").replace(/\b(\d),5(?=\s*x)/g, "$1.5");   // coma decimal
+  return limpio.split(SEPARA).flatMap(tramo => {
+    let pares = 0;
+    const t = tramo.replace(PAR, (par, a, b) => +a < 6 ? par : (pares++, `#${Math.max(+a, +b)}`)).replace(/(\d)\.\d+/g, "$1");
+    const soloNumeros = !/[a-z]/.test(t.replace(/\b(toms?|de|piso|floor|rack|aereos?|con|patas)\b/g, ""));
+    const n = pares && !soloNumeros ? t.matchAll(/#(\d{1,2})\b/g) : t.matchAll(/\b(\d{1,2})\b(?!\s*(?:x|ch|piezas)|[\s-]*(?:lugs?|tornillos?|afinador(?:es)?|torres|capas|ply))/g);
+    return [...n].map(x => +x[1]);
+  });
+}
+
 /* Medidas en pulgadas: '10" – 12" – 14"', '14" x 6.5"' (la segunda es la profundidad), "toms 10 y 12". */
 function medidas(t) {
   const s = t.replace(/[”″“]|''/g, '"').replace(/x\s*\d+(?:[.,]\d+)?\s*"/g, "");
   let m = [...s.matchAll(/(\d{1,2}(?:[.,]5)?)\s*(?:"|in\b|pulg)/g)].map(x => parseFloat(x[1].replace(",", ".")));
-  if (!m.length) m = [...s.replace(/^\s*\d{1,2}\s+(?=[a-z])/, "").matchAll(/\b(\d{1,2})\b(?!\s*(x|ch|piezas))/g)].map(x => +x[1]).filter(n => n >= 6 && n <= 28);
+  if (!m.length) m = sinComillas(s);
   return m.filter(n => n >= 6 && n <= 28);
+}
+
+const PISO = /(floor|piso|de pie|surdo|legs|patas)/;
+/* Los toms de un renglón, repartidos. Si nombra los de piso y también los otros, son de piso los de 14 o más. */
+function repartirToms(t, medidasToms) {
+  const piso = PISO.test(t), aereo = /(rack|aereo|montado)/.test(t);
+  const varios = piso && /(\btoms?\b|rack|aereo|montado)/.test(t.replace(/floor toms?|toms? de (piso|pie)/g, ""));
+  const grandes = medidasToms.filter(p => p >= 14);
+  if (varios && medidasToms.length > 1) {
+    if (grandes.length) return {toms: medidasToms.filter(p => p < 14), pisos: grandes};
+    if (t.split(SEPARA).some(x => PISO.test(x) && !medidas(x).length)) return {toms: medidasToms, pisos: [0]};   // "toms 10 y 12, piso"
+  }
+  if (piso) return {toms: [], pisos: medidasToms};
+  return aereo ? {toms: medidasToms, pisos: []} : {toms: medidasToms.filter(p => p < 14), pisos: grandes};
 }
 
 const BASE = /\b(stands?|bases?|soportes?|pie|atril|maquina)\b/;
@@ -77,11 +107,8 @@ function bateriaDe(items) {
       continue;
     }
     if (/\btoms?\b|tom-?tom/.test(t)) {
-      const piso = /(floor|piso|de pie|surdo|legs|patas)/.test(t), aereo = /(rack|aereo|montado)/.test(t);
-      for (let i = 0; i < cuenta; i++) {
-        const p = tam(i);
-        (piso || (!aereo && p >= 14) ? r.pisos : r.toms).push(p);
-      }
+      const {toms, pisos} = repartirToms(t, Array.from({length: cuenta}, (_, i) => tam(i)));
+      r.toms.push(...toms); r.pisos.push(...pisos);
       continue;
     }
     if (/(bateria|drum ?kit|drums|shell ?pack|\bkit\b|\bset\b)/.test(t)) r.generica += q;
